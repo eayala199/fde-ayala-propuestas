@@ -1,0 +1,13 @@
+# Secretos: nunca al repositorio (.env.example SÍ se sube: solo tiene nombres de variables)
+.env
+
+# Entorno y cachés de Python
+.venv/
+__pycache__/
+*.py[oc]
+.pytest_cache/
+
+# Sistema y editor
+.DS_Store
+Thumbs.db
+.vscode/
