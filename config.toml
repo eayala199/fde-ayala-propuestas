@@ -12,8 +12,8 @@ timeout_segundos = 60               # igual a la meta de latencia P95 de la PE1
 max_tokens = 4000                # tope de tokens de salida, incluye el razonamiento (Anthropic lo exige)
 
 [prompt]
-archivo = "prompts/sistema_v1.txt"
-version = "sistema_v1"
+archivo = "prompts/sistema_v2.txt"   # v1 queda en prompts/ como historial
+version = "sistema_v2"
 
 [kpi]
 # Criterio de aceptación de la Historia 1 (PE1): la nueva versión se genera en menos de
@@ -21,6 +21,8 @@ version = "sistema_v1"
 # Una consulta de medir.py = una versión (una llamada al motor, con su reintento si hace falta).
 meta_latencia_p95_ms = 60000
 meta_costo_usd = 0.10
+# KPI técnico de la PE1: >= 98 % de cifras correctas (campo, valor y unidad).
+meta_exactitud_pct = 98
 
 [medicion]
 # Pausa entre consultas de src/medir.py para no chocar con los límites por minuto

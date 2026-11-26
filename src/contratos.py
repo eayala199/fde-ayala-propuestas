@@ -183,6 +183,10 @@ class Salida(BaseModel):
             raise ValueError("requiere_validacion: si la confianza es menor a 0.7, debe ser true")
         if self.tipo == TipoSalida.fuera_de_alcance and not self.requiere_validacion:
             raise ValueError("requiere_validacion: si el tipo es fuera_de_alcance, debe ser true")
+        # Una hipótesis nunca pasa sin el broker (hallazgo 1 de la PE1: separar hipótesis
+        # de datos confirmados).
+        if any(c.respaldo == Respaldo.estimado for c in self.cifras) and not self.requiere_validacion:
+            raise ValueError("requiere_validacion: si hay cifras estimadas, debe ser true")
         # Regla de negocio 3: fuera de alcance no puede traer cifras.
         if self.tipo == TipoSalida.fuera_de_alcance and self.cifras:
             raise ValueError("cifras: si el tipo es fuera_de_alcance, debe estar vacía")

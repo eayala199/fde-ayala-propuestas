@@ -23,8 +23,8 @@ Esta preentrega construye el primer eslabón: **detectar qué cifras cambian, co
 contradicen al expediente**. Los cálculos (escenarios, flujo de fondos) quedan para Python en las
 próximas entregas.
 
-**Meta del KPI técnico (PE1)**: cada versión se genera en menos de **60 s (P95)** y cuesta menos de
-**USD 0,10**. Las dos metas están en `[kpi]` de `config.toml`.
+**Metas de la PE1** (en `[kpi]` de `config.toml`): cada versión se genera en menos de **60 s (P95)**,
+cuesta menos de **USD 0,10** y tiene **≥ 98 % de cifras correctas**.
 
 ## Contrato de datos (`src/contratos.py`)
 
@@ -45,7 +45,7 @@ próximas entregas.
 | Salida | `confianza` | número entre 0 y 1 |
 | Salida | `resumen` | 20 a 500 caracteres |
 | Salida | campos extra | prohibidos (`extra="forbid"`) |
-| Regla de negocio 1 | | si hay contradicciones, la confianza es < 0.7 o el tipo es `fuera_de_alcance`, `requiere_validacion` debe ser `true` |
+| Regla de negocio 1 | | si hay contradicciones, la confianza es < 0.7, el tipo es `fuera_de_alcance` o alguna cifra es `estimado`, `requiere_validacion` debe ser `true` (una hipótesis nunca pasa sin el broker) |
 | Regla de negocio 2 | | `tasa_anual_pct` entre 0 y 300 |
 | Regla de negocio 3 | | `fuera_de_alcance` implica `cifras` vacía |
 | Regla determinística | | si una cifra difiere de `datos_vigentes` y no figura en `contradicciones`, la salida **no valida**. La comparación la hace Python, no el modelo |
@@ -60,8 +60,8 @@ fde-ayala-propuestas/
 ├── .env.example            nombres de las claves, sin valores
 ├── .gitignore              incluye .env
 ├── config.toml             proveedor activo, modelos, precios, reintentos y metas del KPI
-├── prompts/sistema_v1.txt  el prompt de sistema, separado del código
-├── resultados/             tablas de medición que genera src/medir.py
+├── prompts/               prompts de sistema, separados del código (v2 activo; v1 como historial)
+├── resultados/            tablas de medición que genera src/medir.py, una por prompt
 ├── src/
 │   ├── contratos.py        Entrada, Cifra y Salida (Pydantic) con las reglas de negocio
 │   ├── motor.py            validar → llamar al modelo → validar → medir
@@ -70,7 +70,7 @@ fde-ayala-propuestas/
 │   ├── medir.py            corre las 5 consultas y arma la tabla
 │   ├── demo_reintento.py   muestra el reintento y el error estructurado sin API key
 │   └── modelo_simulado.py  modelo falso para pruebas
-└── tests/test_motor.py     42 pruebas que corren sin API key
+└── tests/test_motor.py     43 pruebas que corren sin API key
 ```
 
 ## Cómo correrlo desde un clon limpio
@@ -101,7 +101,7 @@ cp .env.example .env          # en Windows: copy .env.example .env
 | Correr las pruebas (no hace falta clave) | `uv run pytest` |
 | Ver el reintento y el error estructurado (no hace falta clave) | `uv run python src/demo_reintento.py` |
 | Ver una ejecución exitosa y una con error | `uv run python src/motor.py` |
-| Medir las 5 consultas (genera `resultados/medicion_groq.md`) | `uv run python src/medir.py` |
+| Medir las 5 consultas (genera `resultados/medicion_groq_sistema_v2.md`) | `uv run python src/medir.py` |
 | Probar con otro proveedor | `uv run python src/medir.py --proveedor anthropic` |
 | Comparar todos los proveedores que tengan clave (genera `resultados/comparacion.md`) | `uv run python src/medir.py --todos` |
 
@@ -119,7 +119,8 @@ con `pip install -r requirements.txt pytest` y corré los mismos scripts con `py
 
 1. **Valida la entrada** con `Entrada`. Si falla, devuelve `VALIDACION_ENTRADA` sin gastar tokens.
 2. **Revisa el proveedor y su clave**. Si falta, devuelve `CONFIGURACION` con el nombre de la variable.
-3. **Arma el prompt** desde `prompts/sistema_v1.txt` e inyecta el esquema JSON de `Salida`.
+3. **Arma el prompt** desde el archivo de `[prompt]` en `config.toml` (`prompts/sistema_v2.txt`) e
+   inyecta el esquema JSON de `Salida`.
 4. **Llama al modelo** y **valida** la respuesta con `Salida`. A la validación le pasa como contexto
    el texto original (para chequear las citas) y `datos_vigentes` (para detectar contradicciones).
 5. Si la salida es inválida, **registra exactamente qué campo falló** (por ejemplo,
@@ -144,8 +145,26 @@ Todas son de la operación `OP-001`, con `datos_vigentes = {"cantidad_lotes": 16
 | 5 | Fuera de tema | whatsapp | "¿Qué día juega Atlético Tucumán?" | `fuera_de_alcance`, sin cifras |
 
 La tabla registra, por consulta, si validó, tokens, costo y latencia, con el promedio y el P95.
-También muestra si la respuesta coincide con lo esperado (tipo, campos y validación): es una
-primera medición del KPI técnico de exactitud de la PE1.
+Además compara cada cifra (campo, valor y unidad) con las 13 cifras esperadas: es una primera
+medición del KPI técnico de exactitud de la PE1, que prevé un set de 30 escenarios.
+
+### Resultados (Groq, `openai/gpt-oss-20b`)
+
+| Prompt | Validadas | Cifras correctas | Costo USD promedio / máximo | Latencia promedio / P95 | Tabla |
+|---|---|---|---|---|---|
+| `sistema_v1` | 5 de 5 | 3 de 5 respuestas como lo esperado* | 0.000687 / 0.001180 | 7,4 s / 24,5 s | [v1](resultados/medicion_groq_sistema_v1.md) |
+| `sistema_v2` | 5 de 5 | **13 de 13 (100 %)**, 0 de más | 0.000977 / 0.002237 | 9,7 s / 27,3 s | [v2](resultados/medicion_groq_sistema_v2.md) |
+
+\* Con `v1`, todas las salidas validaban contra el esquema pero tenían errores de contenido: la
+tasación de realización salió como `precio_venta_usd`, "400 lucas verdes" salió como 400 ARS, y un
+audio lleno de estimaciones salió sin pedir validación. `v2` agrega un glosario de jerga
+("luca" = mil, "verdes" = USD) y reglas de qué campo usar. El contrato agrega la regla "si hay
+cifras estimadas, validar". En la medición `v2`, la consulta confusa necesitó el reintento: el
+primer intento devolvió un JSON incompleto, el motor registró los 4 campos faltantes y el segundo
+intento validó.
+
+Los modelos no son determinísticos. Una corrida de 5 consultas es una señal, no una garantía.
+Por eso cada cifra lleva su cita y el broker valida.
 
 ## Decisiones y trade-offs
 
@@ -156,10 +175,15 @@ primera medición del KPI técnico de exactitud de la PE1.
   es cambiar una línea de `config.toml`. Si la exactitud no alcanza (una cifra errónea que llega a
   un banco es el riesgo 1 de la PE1), ese es el siguiente paso. `medir.py --todos` compara los
   proveedores con las mismas 5 consultas.
-- **Prompt de sistema:** define el rol (extraer y clasificar, nunca calcular) y 11 reglas
-  numeradas. Las principales: no sumar, no aplicar descuentos ni convertir monedas; cita literal;
+- **Prompt de sistema (`sistema_v2`):** define el rol (extraer y clasificar, nunca calcular) y 11
+  reglas numeradas. Las principales: no sumar, no aplicar descuentos ni convertir monedas; qué campo
+  corresponde a cada concepto; un glosario de jerga ("luca", "palo", "verdes"); cita literal;
   alternativas como cifras `estimado`; contradicciones con el formato "campo: fuente vs expediente.
-  POR CONFIRMAR"; y no elegir cuál dato vale. Exige responder solo con el JSON del esquema.
+  POR CONFIRMAR"; y no elegir cuál dato vale. Exige responder solo con el JSON del esquema. Pasamos
+  de `v1` a `v2` porque la medición mostró errores de contenido que el esquema no detectaba.
+- **Lo que no se le deja al modelo:** Python verifica que cada cita esté en la fuente, que la unidad
+  sea coherente con el campo, que las diferencias con el expediente estén marcadas y que toda
+  estimación pida validación. Si el modelo se equivoca en algo de esto, la salida no valida.
 - **Cuando la salida no valida:** se registra el campo que falló, se reintenta una vez con los
   errores a la vista del modelo y, si vuelve a fallar, se devuelve un error estructurado. El sistema
   no inventa una salida: el fragmento queda para el broker.

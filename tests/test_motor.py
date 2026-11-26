@@ -109,6 +109,13 @@ def test_regla_1_baja_confianza_exige_validacion():
                         requiere_validacion=False))
 
 
+def test_regla_1_cifras_estimadas_exigen_validacion():
+    estimada = {**CIFRA_160, "respaldo": "estimado"}
+    with pytest.raises(ValidationError, match="estimadas"):
+        Salida(**salida(tipo="actualizacion_supuesto", cifras=[estimada], contradicciones=[],
+                        requiere_validacion=False))
+
+
 def test_reglas_1_y_3_fuera_de_alcance():
     with pytest.raises(ValidationError, match="requiere_validacion"):
         Salida(**salida(tipo="fuera_de_alcance", cifras=[], contradicciones=[],
