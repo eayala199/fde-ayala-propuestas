@@ -75,15 +75,25 @@ fde-ayala-propuestas/
 
 ## Cómo correrlo desde un clon limpio
 
-Necesitás [uv](https://docs.astral.sh/uv/) instalado y una clave de Anthropic
-([platform.claude.com](https://platform.claude.com), plan pago con prepago desde 5 USD).
+Necesitás [uv](https://docs.astral.sh/uv/) instalado y **una** clave de API. Viene configurado con
+**Groq**, que es gratis y no pide tarjeta.
+
+| Proveedor | Modelo | Plan | Clave en `.env` | Dónde se crea la clave |
+|---|---|---|---|---|
+| Groq (por defecto) | `openai/gpt-oss-20b` | gratis, con límites por minuto | `GROQ_API_KEY` | [console.groq.com/keys](https://console.groq.com/keys) |
+| Anthropic | `claude-opus-5-5` | pago (prepago desde 5 USD) | `ANTHROPIC_API_KEY` | [platform.claude.com](https://platform.claude.com) |
+| Google | `gemini-3.5-flash-lite` | gratis, con límites | `GEMINI_API_KEY` | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+| OpenAI | `gpt-6-luna` | pago (prepago desde 5 USD) | `OPENAI_API_KEY` | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+
+Los modelos y precios de `config.toml` son los publicados en noviembre de 2026. Verificalos antes
+de medir.
 
 ```bash
 git clone https://github.com/<usuario>/fde-ayala-propuestas.git
 cd fde-ayala-propuestas
 uv sync                       # crea .venv e instala todo desde uv.lock (Python 3.11)
 cp .env.example .env          # en Windows: copy .env.example .env
-# Abrí .env y completá:  ANTHROPIC_API_KEY=sk-ant-...
+# Abrí .env y completá:  GROQ_API_KEY=gsk_...
 ```
 
 | Para | Comando |
@@ -91,15 +101,17 @@ cp .env.example .env          # en Windows: copy .env.example .env
 | Correr las pruebas (no hace falta clave) | `uv run pytest` |
 | Ver el reintento y el error estructurado (no hace falta clave) | `uv run python src/demo_reintento.py` |
 | Ver una ejecución exitosa y una con error | `uv run python src/motor.py` |
-| Medir las 5 consultas (genera `resultados/medicion_anthropic.md`) | `uv run python src/medir.py` |
-| Probar con otro proveedor | `uv run python src/medir.py --proveedor groq` |
+| Medir las 5 consultas (genera `resultados/medicion_groq.md`) | `uv run python src/medir.py` |
+| Probar con otro proveedor | `uv run python src/medir.py --proveedor anthropic` |
 | Comparar todos los proveedores que tengan clave (genera `resultados/comparacion.md`) | `uv run python src/medir.py --todos` |
 
 En Windows, si la consola muestra mal los acentos, corré antes `set PYTHONIOENCODING=utf-8`
 (cmd) o `$env:PYTHONIOENCODING="utf-8"` (PowerShell).
 
-Para cambiar el proveedor por defecto, editá `proveedor = "anthropic"` en `config.toml` o agregá
-`PROVEEDOR=groq` en `.env`. ¿Sin uv? Creá un entorno con `python -m venv .venv`, activalo, instalá
+Para cambiar el proveedor por defecto, editá `proveedor = "groq"` en `config.toml` o agregá
+`PROVEEDOR=anthropic` en `.env`. Con el plan gratuito de Groq, `medir.py` espera 10 s entre
+consultas para no pasar el límite por minuto (no se suma a la latencia). Si aparece `API_LIMITE`,
+esperá un minuto y volvé a correr. ¿Sin uv? Creá un entorno con `python -m venv .venv`, activalo, instalá
 con `pip install -r requirements.txt pytest` y corré los mismos scripts con `python` en lugar de
 `uv run python`.
 
@@ -137,11 +149,13 @@ primera medición del KPI técnico de exactitud de la PE1.
 
 ## Decisiones y trade-offs
 
-- **Modelo:** Claude Opus 5.5 (`claude-opus-5-5`, USD 4 / 20 por millón de tokens) con esfuerzo
-  `low`. Un error en una cifra que llega a un banco es el riesgo 1 de la PE1, así que priorizamos
-  calidad de extracción. Aun así, una versión cuesta centavos, bastante debajo de la meta de
-  USD 0,10. Si la medición muestra que alcanza con algo más barato, se cambia en `config.toml`
-  (por ejemplo, `claude-haiku-5-5`) sin tocar el código, y `medir.py --todos` compara proveedores.
+- **Modelo:** `openai/gpt-oss-20b` en Groq. Es gratis para desarrollar, rápido y, con la tarifa paga
+  publicada (USD 0,10 / 0,50 por millón de tokens), una versión cuesta fracciones de centavo, muy
+  debajo de la meta de USD 0,10. La consigna pide OpenAI o Anthropic: Groq expone la misma API que
+  OpenAI, y el motor abstrae el proveedor. Pasar a Anthropic (`claude-opus-5-5`, ya configurado)
+  es cambiar una línea de `config.toml`. Si la exactitud no alcanza (una cifra errónea que llega a
+  un banco es el riesgo 1 de la PE1), ese es el siguiente paso. `medir.py --todos` compara los
+  proveedores con las mismas 5 consultas.
 - **Prompt de sistema:** define el rol (extraer y clasificar, nunca calcular) y 11 reglas
   numeradas. Las principales: no sumar, no aplicar descuentos ni convertir monedas; cita literal;
   alternativas como cifras `estimado`; contradicciones con el formato "campo: fuente vs expediente.

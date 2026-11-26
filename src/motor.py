@@ -5,7 +5,7 @@ se lo pasa a un modelo real y devuelve las cifras extraídas y clasificadas, val
 Pydantic, junto con tokens, costo y latencia. El modelo NUNCA calcula: solo extrae y clasifica.
 
 Correlo con:  uv run python src/motor.py
-Otro proveedor: uv run python src/motor.py --proveedor groq
+Otro proveedor: uv run python src/motor.py --proveedor anthropic
 """
 
 import argparse

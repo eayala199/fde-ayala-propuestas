@@ -1,7 +1,7 @@
 """Corre 5 consultas reales (anonimizadas) y arma la tabla de medición que pide la PE2.
 
     uv run python src/medir.py                       con el proveedor de config.toml
-    uv run python src/medir.py --proveedor groq      con otro proveedor
+    uv run python src/medir.py --proveedor anthropic con otro proveedor
     uv run python src/medir.py --todos               compara todos los que tengan clave en .env
 
 Mide tokens, costo y latencia de cada consulta, y los compara con el KPI de la PE1

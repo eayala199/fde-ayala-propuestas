@@ -2,8 +2,9 @@
 # Las claves de las API van en .env, nunca acá.
 
 # Proveedor activo: openai, anthropic, google o groq.
-# También podés elegirlo al correr:  uv run python src/motor.py --proveedor groq
-proveedor = "anthropic"
+# Por defecto Groq: plan gratuito, sin tarjeta. Para usar otro al correr:
+#   uv run python src/motor.py --proveedor anthropic
+proveedor = "groq"
 
 [motor]
 max_reintentos_validacion = 1    # la consigna pide un solo reintento
@@ -23,8 +24,8 @@ meta_costo_usd = 0.10
 
 [medicion]
 # Pausa entre consultas de src/medir.py para no chocar con los límites por minuto
-# (subila a 10 si usás un plan gratuito como Groq). No se suma a la latencia medida.
-pausa_segundos = 2
+# del plan gratuito de Groq (bajala a 2 con un plan pago). No se suma a la latencia medida.
+pausa_segundos = 10
 
 # --- Un bloque por proveedor -----------------------------------------------------
 # precio_entrada y precio_salida: USD por millón de tokens, tarifa del plan PAGO.
