@@ -205,3 +205,41 @@ class Salida(BaseModel):
                 raise ValueError(f"contradicciones: {campo} dice {cifra.valor:g} en la fuente y "
                                  f"{vigentes[campo]:g} en el expediente; falta marcarlo")
         return self
+
+
+# --- Pre-Entrega 3: respuesta con fuentes ------------------------------------------
+class RespuestaRAG(Salida):
+    """La Salida de la PE2 más las fuentes citadas y la marca requiere_humano.
+
+    En el RAG, la "fuente" de las citas son los fragmentos recuperados para ese usuario (el
+    motor los pasa como contexto). Así la regla anti-invención de la PE2 sigue valiendo: una cifra
+    solo valida si su cita aparece literal en un fragmento que el usuario tiene permitido ver.
+    """
+
+    fuentes: list[str] = Field(description="fragmento_id de cada fragmento usado para responder")
+    requiere_humano: bool = Field(
+        description="True si los fragmentos no alcanzan para responder: no se inventa")
+
+    @model_validator(mode="after")
+    def revisar_fuentes(self, info: ValidationInfo) -> "RespuestaRAG":
+        recuperados: dict[str, str] = (info.context or {}).get("fragmentos") or {}
+        # Solo se puede citar lo que la búsqueda devolvió para ESTE usuario.
+        for fuente in self.fuentes:
+            if fuente not in recuperados:
+                raise ValueError(f"fuentes: '{fuente}' no está entre los fragmentos recuperados")
+        if self.requiere_humano:
+            if self.cifras:
+                raise ValueError("cifras: si requiere_humano es true, debe estar vacía")
+            if not self.requiere_validacion:
+                raise ValueError("requiere_validacion: si requiere_humano es true, debe ser true")
+            return self
+        if not self.fuentes:
+            raise ValueError("fuentes: una respuesta con evidencia tiene que citar al menos un "
+                             "fragmento (si no hay evidencia, requiere_humano = true)")
+        # Cada cifra tiene que salir de un fragmento citado, no de cualquiera.
+        citados = [normalizar(recuperados[f]) for f in self.fuentes]
+        for cifra in self.cifras:
+            if not any(normalizar(cifra.cita) in texto for texto in citados):
+                raise ValueError(f"fuentes: la cita de {cifra.campo.value} no está en los "
+                                 f"fragmentos citados: '{cifra.cita}'")
+        return self

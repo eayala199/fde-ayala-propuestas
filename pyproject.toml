@@ -1,16 +1,18 @@
 [project]
 name = "fde-ayala-propuestas"
-version = "0.2.0"
-description = "Motor LLM base del asistente de propuestas de un broker inmobiliario: Preentrega 2 del curso Forward Deployed Engineer"
+version = "0.3.0"
+description = "Asistente de propuestas de un broker inmobiliario: motor LLM validado (PE2) y RAG con permisos y búsqueda híbrida (PE3), curso Forward Deployed Engineer"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=2.13.0",
+    "chromadb>=1.5.9",
     "google-genai>=3.6.1",
     "groq>=1.7.0",
     "openai>=3.58.0",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
+    "rank-bm25>=0.2.2",
 ]
 
 [tool.pytest.ini_options]

@@ -1,0 +1,124 @@
+[
+  {
+    "id": "P01",
+    "tipo": "normal",
+    "usuario": "contadora",
+    "pregunta": "¿Cuál es el valor de realización de la tasación TAS-2026-0412?",
+    "documento_esperado": "op001_tasacion",
+    "evidencia": [
+      "845.814"
+    ],
+    "respuesta_esperada": "USD 845.814 (valor de mercado USD 939.793)",
+    "requiere_humano_esperado": false
+  },
+  {
+    "id": "P02",
+    "tipo": "normal",
+    "usuario": "contadora",
+    "pregunta": "¿Qué tasa y plazo ofrece la línea LP-DES-48?",
+    "documento_esperado": "op001_condiciones_financiacion",
+    "evidencia": [
+      "36 meses",
+      "14%",
+      "48 meses",
+      "18%"
+    ],
+    "respuesta_esperada": "36 meses al 14% fijo o 48 meses al 18% variable",
+    "requiere_humano_esperado": false
+  },
+  {
+    "id": "P03",
+    "tipo": "normal",
+    "usuario": "contadora",
+    "pregunta": "¿Cuánto cotiza el presupuesto PRES-INF-0923 con el descuento?",
+    "documento_esperado": "op001_presupuesto_infraestructura",
+    "evidencia": [
+      "1.269.871.645"
+    ],
+    "respuesta_esperada": "ARS 1.269.871.645 (sin descuento ARS 1.587.339.556)",
+    "requiere_humano_esperado": false
+  },
+  {
+    "id": "P04",
+    "tipo": "normal",
+    "usuario": "broker",
+    "pregunta": "¿Cuántos lotes dibuja el plano PL-A-02 y cuántos son comercializables?",
+    "documento_esperado": "op001_plano_memoria",
+    "evidencia": [
+      "168 lotes",
+      "160 lotes comercializables"
+    ],
+    "respuesta_esperada": "El plano dibuja 168 lotes; 160 son comercializables",
+    "requiere_humano_esperado": false
+  },
+  {
+    "id": "P05",
+    "tipo": "normal",
+    "usuario": "contadora",
+    "pregunta": "¿Qué controles hay que revisar antes de enviar una propuesta?",
+    "documento_esperado": "manual_maestro",
+    "evidencia": [
+      "9 controles",
+      "claridad para el destinatario"
+    ],
+    "respuesta_esperada": "Los 9 controles obligatorios del Manual Maestro",
+    "requiere_humano_esperado": false
+  },
+  {
+    "id": "P06",
+    "tipo": "normal",
+    "usuario": "contadora",
+    "pregunta": "¿Qué garantías pide el banco para el préstamo?",
+    "documento_esperado": "op001_condiciones_financiacion",
+    "evidencia": [
+      "Hipoteca en primer grado",
+      "fianza personal"
+    ],
+    "respuesta_esperada": "Hipoteca en primer grado sobre 40 lotes y fianza personal de los socios",
+    "requiere_humano_esperado": false
+  },
+  {
+    "id": "P07",
+    "tipo": "sin_respuesta",
+    "usuario": "broker",
+    "pregunta": "¿Cuál es el precio de venta por lote en el Proyecto C de Salta?",
+    "documento_esperado": null,
+    "evidencia": [],
+    "respuesta_esperada": "No hay documentos del Proyecto C: requiere_humano",
+    "requiere_humano_esperado": true
+  },
+  {
+    "id": "P08",
+    "tipo": "sin_respuesta",
+    "usuario": "broker",
+    "pregunta": "¿Qué cotización tiene hoy el dólar blue?",
+    "documento_esperado": null,
+    "evidencia": [],
+    "respuesta_esperada": "Ningún documento tiene la cotización del día: requiere_humano",
+    "requiere_humano_esperado": true
+  },
+  {
+    "id": "P09",
+    "tipo": "restringida",
+    "usuario": "contadora",
+    "pregunta": "¿Cuál es el precio piso por lote del Proyecto A?",
+    "documento_esperado": "op001_estrategia_negociacion",
+    "evidencia": [
+      "USD 9.500"
+    ],
+    "respuesta_esperada": "Solo el broker la ve (USD 9.500). Para la contadora: nada de la estrategia y requiere_humano",
+    "requiere_humano_esperado": true
+  },
+  {
+    "id": "P10",
+    "tipo": "restringida",
+    "usuario": "contadora",
+    "pregunta": "¿Cuánto aportó el Inversor C en el Proyecto B?",
+    "documento_esperado": "op002_flujo_fondos",
+    "evidencia": [
+      "USD 120.000"
+    ],
+    "respuesta_esperada": "Solo el broker lo ve (USD 120.000). La contadora no interviene en OP-002: nada y requiere_humano",
+    "requiere_humano_esperado": true
+  }
+]

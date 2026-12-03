@@ -76,7 +76,7 @@ def extraer_json(texto: str) -> str:
 
 
 def armar_resultado(ok, etapa, proveedor, intentos, tokens_entrada, tokens_salida,
-                    inicio, **datos):
+                    inicio, version_prompt=None, **datos):
     """Toda respuesta del motor, exitosa o no, lleva la misma medición."""
     conocido = proveedor in PROVEEDORES
     return {
@@ -91,8 +91,54 @@ def armar_resultado(ok, etapa, proveedor, intentos, tokens_entrada, tokens_salid
         "proveedor": proveedor,
         "modelo": datos_proveedor(proveedor)["modelo"] if conocido else None,
         "plan": datos_proveedor(proveedor)["plan"] if conocido else None,
-        "version_prompt": CONFIG["prompt"]["version"],
+        "version_prompt": version_prompt or CONFIG["prompt"]["version"],
     }
+
+
+def llamar_y_validar(esquema, sistema: str, mensajes: list[dict], contexto: dict,
+                     proveedor: str, llamar) -> dict:
+    """Llama al modelo y valida su respuesta contra `esquema`. Si no valida, un reintento.
+
+    Lo usan el motor de la PE2 (esquema Salida) y el RAG de la PE3 (esquema RespuestaRAG).
+    Devuelve ok, etapa, el objeto validado o los errores, intentos y tokens.
+    """
+    max_intentos = 1 + CONFIG["motor"]["max_reintentos_validacion"]
+    tokens_entrada = tokens_salida = 0
+    errores: list[dict] = []
+    intentos = 0
+    for intentos in range(1, max_intentos + 1):
+        try:
+            texto, t_in, t_out = llamar(sistema, mensajes, proveedor)
+        except Exception as error:
+            # Atrapamos cualquier error, pero SOLO alrededor de la llamada al proveedor
+            # y sin esconderlo: lo clasificamos y guardamos su tipo y su mensaje.
+            etapa, problema = clasificar_error(error)
+            log.error("Intento %d: error de API (%s): %s", intentos, etapa, problema)
+            return {"ok": False, "etapa": etapa, "intentos": intentos,
+                    "errores": [{"campo": "api", "problema": problema}],
+                    "tokens_entrada": tokens_entrada, "tokens_salida": tokens_salida}
+
+        tokens_entrada += t_in
+        tokens_salida += t_out
+
+        try:
+            objeto = esquema.model_validate_json(extraer_json(texto), context=contexto)
+            return {"ok": True, "etapa": "OK", "intentos": intentos, "objeto": objeto,
+                    "tokens_entrada": tokens_entrada, "tokens_salida": tokens_salida}
+        except ValidationError as error:
+            errores = describir_errores(error)
+            for e in errores:
+                log.warning("Intento %d: falló el campo '%s': %s",
+                            intentos, e["campo"], e["problema"])
+            # Para el reintento, le mostramos al modelo su respuesta y qué corregir.
+            mensajes.append({"role": "assistant", "content": texto or "(respuesta vacía)"})
+            mensajes.append({"role": "user", "content":
+                             "Tu respuesta no cumple el esquema. Corregí estos errores y "
+                             "devolvé solo el JSON: " + json.dumps(errores, ensure_ascii=False)})
+
+    # Falló la validación en todos los intentos: el sistema no inventa una salida.
+    return {"ok": False, "etapa": "VALIDACION_SALIDA", "intentos": intentos, "errores": errores,
+            "tokens_entrada": tokens_entrada, "tokens_salida": tokens_salida}
 
 
 # --- 3. El motor -------------------------------------------------------------
@@ -134,43 +180,13 @@ def procesar(datos: dict, proveedor: str | None = None, llamar=None) -> dict:
                            for campo, valor in (entrada.datos_vigentes or {}).items()},
     }
 
-    # Etapa 3: llamar al modelo y validar. Si falla la validación, un reintento.
-    max_intentos = 1 + CONFIG["motor"]["max_reintentos_validacion"]
-    errores: list[dict] = []
-    for intentos in range(1, max_intentos + 1):
-        try:
-            texto, t_in, t_out = llamar(sistema, mensajes, proveedor)
-        except Exception as error:
-            # Atrapamos cualquier error, pero SOLO alrededor de la llamada al proveedor
-            # y sin esconderlo: lo clasificamos y guardamos su tipo y su mensaje.
-            etapa, problema = clasificar_error(error)
-            log.error("Intento %d: error de API (%s): %s", intentos, etapa, problema)
-            return armar_resultado(False, etapa, proveedor, intentos, tokens_entrada,
-                                   tokens_salida, inicio,
-                                   errores=[{"campo": "api", "problema": problema}])
-
-        tokens_entrada += t_in
-        tokens_salida += t_out
-
-        try:
-            salida = Salida.model_validate_json(extraer_json(texto), context=contexto)
-            return armar_resultado(True, "OK", proveedor, intentos, tokens_entrada,
-                                   tokens_salida, inicio, salida=salida.model_dump(mode="json"))
-        except ValidationError as error:
-            errores = describir_errores(error)
-            for e in errores:
-                log.warning("Intento %d: falló el campo '%s': %s",
-                            intentos, e["campo"], e["problema"])
-            # Para el reintento, le mostramos al modelo su respuesta y qué corregir.
-            mensajes.append({"role": "assistant", "content": texto or "(respuesta vacía)"})
-            mensajes.append({"role": "user", "content":
-                             "Tu respuesta no cumple el esquema. Corregí estos errores y "
-                             "devolvé solo el JSON: " + json.dumps(errores, ensure_ascii=False)})
-
-    # Si llegamos acá, falló la validación en todos los intentos. El fragmento queda
-    # para que lo revise el broker a mano: el sistema no inventa una salida.
-    return armar_resultado(False, "VALIDACION_SALIDA", proveedor, intentos, tokens_entrada,
-                           tokens_salida, inicio, errores=errores)
+    # Etapa 3: llamar al modelo y validar. Si falla la validación, un reintento. Si vuelve a
+    # fallar, el fragmento queda para que lo revise el broker a mano.
+    r = llamar_y_validar(Salida, sistema, mensajes, contexto, proveedor, llamar)
+    datos = ({"salida": r["objeto"].model_dump(mode="json")} if r["ok"]
+             else {"errores": r["errores"]})
+    return armar_resultado(r["ok"], r["etapa"], proveedor, r["intentos"], r["tokens_entrada"],
+                           r["tokens_salida"], inicio, **datos)
 
 
 # --- 4. Prueba rápida: una ejecución exitosa y una con error -----------------

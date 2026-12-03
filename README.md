@@ -1,4 +1,7 @@
-# fde-ayala-propuestas · Motor LLM base (Preentrega 2)
+# fde-ayala-propuestas · Asistente de propuestas (Preentregas 2 y 3)
+
+> **Preentrega 3:** RAG con permisos y búsqueda híbrida. Ver
+> [RAG con permisos y búsqueda híbrida](#rag-con-permisos-y-búsqueda-híbrida-preentrega-3).
 
 Motor del **asistente de propuestas** de un broker inmobiliario de Tucumán (curso Forward
 Deployed Engineer, Coderhouse). Cuando llega información nueva sobre una operación (un WhatsApp,
@@ -60,8 +63,10 @@ fde-ayala-propuestas/
 ├── .env.example            nombres de las claves, sin valores
 ├── .gitignore              incluye .env
 ├── config.toml             proveedor activo, modelos, precios, reintentos y metas del KPI
-├── prompts/               prompts de sistema, separados del código (v2 activo; v1 como historial)
-├── resultados/            tablas de medición que genera src/medir.py, una por prompt
+├── prompts/               prompts de sistema (sistema_v2 del motor, rag_v1 del RAG; v1 como historial)
+├── documentos/            los 9 documentos del caso (anonimizados) con sus metadatos y roles
+├── evals/                 preguntas_pe3.json: las 10 preguntas de prueba (semilla de las evals de la PE6)
+├── resultados/            tablas de medición (src/medir.py y src/medir_rag.py)
 ├── src/
 │   ├── contratos.py        Entrada, Cifra y Salida (Pydantic) con las reglas de negocio
 │   ├── motor.py            validar → llamar al modelo → validar → medir
@@ -69,8 +74,13 @@ fde-ayala-propuestas/
 │   ├── configuracion.py    lee .env y config.toml
 │   ├── medir.py            corre las 5 consultas y arma la tabla
 │   ├── demo_reintento.py   muestra el reintento y el error estructurado sin API key
-│   └── modelo_simulado.py  modelo falso para pruebas
-└── tests/test_motor.py     43 pruebas que corren sin API key
+│   ├── modelo_simulado.py  modelo falso para pruebas
+│   ├── usuarios.py         roles (broker, contadora) y el filtro de permisos para ChromaDB
+│   ├── ingesta.py          ingestar(): leer, limpiar, fragmentar y guardar en ChromaDB
+│   ├── busqueda.py         buscar(): vectorial + BM25 fusionadas con RRF, filtradas por rol
+│   ├── rag.py              responder(): Salida de la PE2 + fuentes + requiere_humano
+│   └── medir_rag.py        top-k con 2 fragmentados, híbrida contra vectorial, 10 preguntas
+└── tests/                 87 pruebas sin API key: test_motor.py (43) y test_rag.py (44)
 ```
 
 ## Cómo correrlo desde un clon limpio
@@ -104,6 +114,13 @@ cp .env.example .env          # en Windows: copy .env.example .env
 | Medir las 5 consultas (genera `resultados/medicion_groq_sistema_v2.md`) | `uv run python src/medir.py` |
 | Probar con otro proveedor | `uv run python src/medir.py --proveedor anthropic` |
 | Comparar todos los proveedores que tengan clave (genera `resultados/comparacion.md`) | `uv run python src/medir.py --todos` |
+| **PE3** · Ingerir los documentos en ChromaDB (un solo comando) | `uv run python src/ingesta.py` |
+| **PE3** · Respuesta con fuentes, sin evidencia y restringida | `uv run python src/rag.py` |
+| **PE3** · Medir top-k e híbrida contra vectorial (sin clave) | `uv run python src/medir_rag.py` |
+| **PE3** · Además, las 10 preguntas de punta a punta con el modelo | `uv run python src/medir_rag.py --con-modelo` |
+
+La primera ingesta descarga el modelo de embeddings de ChromaDB (all-MiniLM-L6-v2, ~80 MB) y lo
+guarda en caché. La base queda en `.chroma/`, que no se sube: se regenera con la ingesta.
 
 En Windows, si la consola muestra mal los acentos, corré antes `set PYTHONIOENCODING=utf-8`
 (cmd) o `$env:PYTHONIOENCODING="utf-8"` (PowerShell).
@@ -166,7 +183,98 @@ intento validó.
 Los modelos no son determinísticos. Una corrida de 5 consultas es una señal, no una garantía.
 Por eso cada cifra lleva su cita y el broker valida.
 
-## Decisiones y trade-offs
+## RAG con permisos y búsqueda híbrida (Preentrega 3)
+
+El motor de la PE2 respondía con lo que sabe el modelo. Ahora responde con los documentos del
+cliente, y **cada usuario solo recibe lo que le corresponde** (requisito 5 de la PE1).
+
+### Roles y documentos
+
+| Documento (`documentos/`) | Operación | Broker | Contadora |
+|---|---|---|---|
+| Manual Maestro de Marca y Operación | GENERAL | sí | sí, salvo la sección "Criterios de descarte de contrapartes" |
+| Tasación TAS-2026-0412 | OP-001 | sí | sí |
+| Presupuesto de infraestructura PRES-INF-0923 | OP-001 | sí | sí |
+| Condiciones de financiación (línea LP-DES-48) | OP-001 | sí | sí |
+| Estructura societaria e impositiva | OP-001 | sí | sí |
+| Plano PL-A-02 y memoria técnica | OP-001 | sí | no (técnico) |
+| Estrategia de negociación | OP-001 | sí | no |
+| Registro de conversaciones con el desarrollador | OP-001 | sí | no |
+| Flujo de fondos y aportes de inversores | OP-002 | sí | no (no interviene en OP-002) |
+
+La contadora de demostración interviene solo en `OP-001`. Su filtro tiene dos condiciones: su rol
+tiene que estar en los `roles` del fragmento **y** la operación tiene que ser una asignada (o
+`GENERAL`).
+
+### Las tres piezas
+
+1. **`ingestar(carpeta)`** (`src/ingesta.py`): lee cada Markdown con su encabezado de metadatos,
+   limpia el texto, lo corta por secciones (`##`) y después en fragmentos, y lo guarda en ChromaDB.
+   Cada fragmento lleva `documento`, `titulo`, `seccion`, `operacion`, `categoria`, `roles` (lista),
+   `fragmento_id` y `fragmentado`. Una sección puede **restringir** (nunca ampliar) los roles del
+   documento con `<!-- roles: broker -->`. Ningún fragmento cruza una sección, así que nunca mezcla
+   texto con permisos distintos. Cada fragmento empieza con "título · sección" (encabezado de
+   contexto), para que un fragmento suelto siga diciendo de qué documento es.
+2. **`buscar(consulta, usuario, k)`** (`src/busqueda.py`): el filtro de permisos va **dentro** de la
+   consulta a ChromaDB (`where`), tanto para la búsqueda vectorial como para armar el índice BM25.
+   Las dos listas se fusionan con Reciprocal Rank Fusion (RRF, k = 60). Devuelve `documento`,
+   `fragmento_id`, `texto` y `puntaje`, más sección, título y similitud.
+3. **`responder(entrada, usuario)`** (`src/rag.py`): recibe la `Entrada` de la PE2 y devuelve la
+   `Salida` de la PE2 más `fuentes` y `requiere_humano`. Tiene dos barreras contra la invención:
+   - **Python, antes del modelo:** si no hay fragmentos permitidos o el mejor tiene una similitud
+     menor a `umbral_similitud`, devuelve `requiere_humano = true` **sin llamar al modelo**.
+   - **Python, después del modelo** (`RespuestaRAG` en `contratos.py`): cada fuente citada tiene que
+     estar entre los fragmentos recuperados para ese usuario, cada cifra tiene que estar literal en
+     un fragmento citado (la regla anti-invención de la PE2), una respuesta sin `requiere_humano`
+     tiene que citar al menos una fuente y una con `requiere_humano` no puede traer cifras. Si no
+     valida, hay un reintento; si vuelve a fallar, `requiere_humano = true`.
+
+### Resultados
+
+Detalle completo en [resultados/medicion_rag.md](resultados/medicion_rag.md).
+
+| Fragmentado | Fragmentos | Búsqueda | Top-1 | Top-3 | MRR | Evidencia completa en top-3 |
+|---|---|---|---|---|---|---|
+| secciones (≤ 1000 caracteres) | 33 | vectorial | 6/8 | 7/8 | 0.81 | 6/8 |
+| secciones (≤ 1000 caracteres) | 33 | híbrida | 7/8 | 8/8 | 0.94 | 7/8 |
+| fijo (300 caracteres, solapamiento 60) | 44 | vectorial | 6/8 | 7/8 | 0.81 | 6/8 |
+| **fijo (300 caracteres, solapamiento 60)** | 44 | **híbrida** | 7/8 | **8/8** | 0.92 | **8/8** |
+
+- **Híbrida contra vectorial:** en "¿Qué propuso el Inversor B?", "¿Quién cotizó la Constructora
+  Z?" y "¿Cuál es la comisión del 1,5%?", la búsqueda solo vectorial no trae el documento correcto
+  en el top-3 y la híbrida lo pone primero.
+- **De punta a punta (Groq, `rag_v1`):** 10 de 10 correctas. Las 6 normales responden con la fuente
+  correcta, las 2 sin respuesta devuelven `requiere_humano = true` y en las 2 restringidas la
+  contadora no recibe nada del documento.
+- **Permisos:** 44 pruebas en `tests/test_rag.py`. Entre ellas, por cada rol: la contadora no recibe
+  nada restringido en 7 consultas sensibles × 3 modos de búsqueda, ni en los resultados ni en el
+  prompt (se captura el prompt completo); y el broker sí ve la estrategia, las conversaciones y la
+  OP-002 (control positivo).
+
+### Decisiones y trade-offs (Preentrega 3)
+
+- **Tamaño de fragmento: 300 caracteres con 60 de solapamiento, dentro de cada sección.** Ganó la
+  medición. Las dos configuraciones encuentran el documento correcto (8/8 con la híbrida), pero con
+  la de secciones, en P04 no llega al modelo el fragmento que dice "160 lotes comercializables":
+  evidencia completa 7/8 contra 8/8. Los documentos de este cliente son cortos y tienen una cifra
+  por oración. Un fragmento chico da citas precisas y un prompt más chico (unos 2.400 tokens de
+  entrada por consulta). El riesgo es cortar una lista larga (los 9 controles); lo mitigan el
+  solapamiento, el encabezado de contexto y k = 3.
+- **Embeddings: el modelo por defecto de ChromaDB (all-MiniLM-L6-v2), local.** Es gratis y los
+  documentos no salen de la máquina (riesgo 3 de la PE1). Está entrenado en inglés, así que su
+  similitud no separa bien las preguntas sin respuesta. Por eso el umbral solo filtra lo muy
+  lejano, y la decisión fina la toman el modelo y la validación de fuentes. BM25 compensa con
+  códigos y nombres exactos. Siguiente paso: un modelo de embeddings multilingüe.
+- **¿Cuándo Pinecone en vez de ChromaDB?** Hoy son unas 12 operaciones y cientos de fragmentos, con
+  un solo broker: ChromaDB embebido alcanza, no cuesta nada y deja los datos en una base propia.
+  Elegiría Pinecone si el sistema pasa a servir a varios usuarios a la vez desde la nube (la
+  contadora, abogados o inversores consultando por su cuenta), si el volumen crece a millones de
+  fragmentos (más brokers o todo el historial de WhatsApp) o si se despliega en un servicio sin
+  disco persistente. En ese caso hacen falta alta disponibilidad, backups y aislamiento por cliente
+  (namespaces) sin operar servidores. El costo es mandar los vectores y metadatos a un tercero: con
+  datos reales, primero un acuerdo de tratamiento de datos y la anonimización.
+
+## Decisiones y trade-offs (Preentrega 2)
 
 - **Modelo:** `openai/gpt-oss-20b` en Groq. Es gratis para desarrollar, rápido y, con la tarifa paga
   publicada (USD 0,10 / 0,50 por millón de tokens), una versión cuesta fracciones de centavo, muy

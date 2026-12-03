@@ -24,6 +24,31 @@ meta_costo_usd = 0.10
 # KPI técnico de la PE1: >= 98 % de cifras correctas (campo, valor y unidad).
 meta_exactitud_pct = 98
 
+[rag]
+# Pre-Entrega 3: RAG con permisos y búsqueda híbrida.
+carpeta_documentos = "documentos"
+carpeta_chroma = ".chroma"            # base vectorial local (no se sube: se regenera con la ingesta)
+fragmentado = "fijo"                  # configuración ganadora de src/medir_rag.py (ver resultados/)
+k = 3                                 # fragmentos que recibe el modelo
+candidatos = 10                       # cuántos trae cada búsqueda (vectorial y BM25) antes de fusionar
+rrf_k = 60                            # constante de Reciprocal Rank Fusion (valor estándar)
+# Evidencia mínima: si el mejor fragmento tiene una similitud coseno menor a esto, no se llama al
+# modelo y se devuelve requiere_humano = true. Calibrado con las 10 preguntas de evals/.
+umbral_similitud = 0.35
+prompt = "prompts/rag_v1.txt"
+version_prompt = "rag_v1"
+
+# Dos configuraciones de fragmentado para comparar (src/medir_rag.py). Ningún fragmento cruza el
+# límite de una sección: así nunca mezcla texto con permisos distintos.
+[rag.fragmentados.secciones]
+modo = "secciones"     # un fragmento por sección; si la sección es larga, se corta por párrafos
+max_caracteres = 1000
+
+[rag.fragmentados.fijo]
+modo = "fijo"          # ventanas de tamaño fijo dentro de cada sección, cortando en espacios
+max_caracteres = 300
+solapamiento = 60
+
 [medicion]
 # Pausa entre consultas de src/medir.py para no chocar con los límites por minuto
 # del plan gratuito de Groq (bajala a 2 con un plan pago). No se suma a la latencia medida.
