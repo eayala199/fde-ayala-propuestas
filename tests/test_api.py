@@ -47,7 +47,7 @@ class ModeloEco:
         return json.dumps({
             "tipo": "consulta_dato", "cifras": [], "contradicciones": [],
             "requiere_validacion": False, "confianza": 0.9,
-            "resumen": "Respuesta simulada a partir de los fragmentos recuperados.",
+            "resumen": "Respuesta simulada a partir de los documentos recuperados.",
             "fuentes": [f["fragmento_id"] for f in fragmentos], "requiere_humano": False,
         }), 1000, 100
 
@@ -211,7 +211,8 @@ def test_contadora_no_recibe_fragmentos_restringidos(con_modelo, monkeypatch, pr
 
 # Palabras que delatarían que existen documentos que la contadora no puede ver.
 PALABRAS_QUE_DELATAN = ["permiso", "acceso", "restringid", "podés consultar", "pueda ver",
-                        "puede ver", "podés ver", "disponibles para"]
+                        "puede ver", "podés ver", "disponible", "fragmento",
+                        "otros documentos"]
 
 
 class ModeloInvalido:
@@ -264,8 +265,61 @@ def test_contadora_respuesta_ok_sin_menciones_a_permisos(con_modelo, monkeypatch
         assert palabra not in visible
 
 
+class ModeloSinFuentes:
+    """Responde como Groq en P09/P10: sin fuentes, derivado a una persona, y con un resumen que
+    delata ("en los fragmentos disponibles")."""
+
+    def __call__(self, sistema, mensajes, proveedor):
+        return json.dumps({
+            "tipo": "consulta_dato", "cifras": [], "contradicciones": [],
+            "requiere_validacion": True, "confianza": 0.2,
+            "resumen": "No encontré en los fragmentos disponibles el precio piso; hay otros "
+                       "documentos restringidos para tu acceso.",
+            "fuentes": [], "requiere_humano": True}), 1000, 100
+
+
+@pytest.mark.parametrize("pregunta", CONSULTAS_SENSIBLES)
+def test_sin_citas_y_requiere_humano_usa_el_texto_fijo(coleccion, cliente, monkeypatch, caplog,
+                                                       pregunta):
+    monkeypatch.setitem(rag.RAG, "umbral_similitud", 0.0)
+    api.app.dependency_overrides[api.obtener_coleccion] = lambda: coleccion
+    api.app.dependency_overrides[api.obtener_llamar] = lambda: ModeloSinFuentes()
+    with caplog.at_level("INFO", logger="rag"):
+        r = preguntar(cliente, pregunta, rol="contadora")
+    datos = r.json()
+    assert r.status_code == 200 and datos["etapa"] == "OK" and datos["requiere_humano"] is True
+    assert datos["texto"] == rag.TEXTO_SIN_EVIDENCIA and datos["citas"] == []
+    assert "fragmentos disponibles" not in r.text  # el original no viaja en ningún campo
+    assert "fragmentos disponibles" in caplog.text  # queda solo en el log interno
+
+
+def test_sin_citas_tras_el_filtro_tambien_usa_el_texto_fijo(con_modelo, monkeypatch):
+    """Si las citas se pierden al releerlas con el filtro de permisos, tampoco va el texto."""
+    monkeypatch.setattr(api, "armar_citas", lambda *a, **kw: [])
+    cliente, _ = con_modelo
+    api.app.dependency_overrides[api.obtener_llamar] = lambda: ModeloEcoDerivado()
+    r = preguntar(cliente, "¿Cuál es el valor de la tasación TAS-2026-0412?", rol="contadora")
+    assert r.json()["texto"] == rag.TEXTO_SIN_EVIDENCIA
+
+
+class ModeloEcoDerivado(ModeloEco):
+    def __call__(self, sistema, mensajes, proveedor):
+        texto, t_in, t_out = super().__call__(sistema, mensajes, proveedor)
+        datos = json.loads(texto)
+        datos.update(requiere_humano=True, requiere_validacion=True, resumen="Texto del modelo "
+                     "que no tiene que llegar al usuario.")
+        return json.dumps(datos), t_in, t_out
+
+
+def test_con_citas_se_respeta_el_texto_del_modelo(con_modelo):
+    cliente, _ = con_modelo
+    r = preguntar(cliente, "¿Cuál es el valor de realización de la tasación TAS-2026-0412?")
+    assert r.json()["texto"] == "Respuesta simulada a partir de los documentos recuperados."
+
+
 def test_textos_fijos_sin_menciones_a_permisos():
-    textos = list(api.TEXTO_SIN_RESPUESTA.values()) + [rag.evaluar_evidencia([])]
+    textos = list(api.TEXTO_SIN_RESPUESTA.values()) + [rag.evaluar_evidencia([]),
+                                                        rag.evaluar_evidencia([{"similitud": 0.1}])]
     for texto in textos:
         for palabra in PALABRAS_QUE_DELATAN:
             assert palabra not in texto.lower()

@@ -35,7 +35,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa
 
 from ingesta import abrir_coleccion  # noqa: E402
 from proveedores import PROVEEDORES, datos_proveedor, proveedor_activo  # noqa: E402
-from rag import responder  # noqa: E402
+from rag import TEXTO_SIN_EVIDENCIA, ocultar_resumen_sin_fuentes, responder  # noqa: E402
 from reindexar_subidos import (  # noqa: E402
     MetadatosPDF,
     carpeta_chroma,
@@ -251,8 +251,7 @@ def armar_citas(fuentes: list[dict], usuario: Usuario, coleccion) -> list[dict]:
 
 
 TEXTO_SIN_RESPUESTA = {
-    "SIN_EVIDENCIA": "No encontré esta información en los documentos. "
-                     "Lo tiene que revisar una persona.",
+    "SIN_EVIDENCIA": TEXTO_SIN_EVIDENCIA,
     "VALIDACION_SALIDA": "No pude armar una respuesta verificable con los documentos. "
                          "Lo tiene que revisar una persona.",
 }
@@ -290,13 +289,21 @@ def preguntar(cuerpo: Pregunta, coleccion=Depends(obtener_coleccion),
         return error_json(estado, r["etapa"], errores, **medicion)
 
     salida = r.get("salida")
+    citas = armar_citas(r.get("fuentes", []), usuario, coleccion)
+    requiere_humano = r.get("requiere_humano", True)
+    if salida:
+        # Las citas se releen con el filtro de permisos: si no queda ninguna, tampoco se muestra
+        # el texto del modelo (responder() ya lo hace cuando el modelo no citó nada).
+        texto = ocultar_resumen_sin_fuentes(salida["resumen"], bool(citas), requiere_humano)
+    else:
+        texto = TEXTO_SIN_RESPUESTA.get(r["etapa"], "")
     respuesta = {
         "ok": r["ok"],
         "etapa": r["etapa"],
-        "texto": salida["resumen"] if salida else TEXTO_SIN_RESPUESTA.get(r["etapa"], ""),
-        "citas": armar_citas(r.get("fuentes", []), usuario, coleccion),
+        "texto": texto,
+        "citas": citas,
         "cifras": salida["cifras"] if salida else [],
-        "requiere_humano": r.get("requiere_humano", True),
+        "requiere_humano": requiere_humano,
         **medicion,
     }
     if r.get("motivo"):

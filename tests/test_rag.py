@@ -132,6 +132,16 @@ def test_contadora_restringido_tampoco_llega_al_prompt(coleccion, monkeypatch, p
             assert secreto not in modelo.prompts[0]
 
 
+def test_responder_sin_fuentes_usa_el_texto_fijo(coleccion, monkeypatch, caplog):
+    monkeypatch.setitem(rag.RAG, "umbral_similitud", 0.0)
+    with caplog.at_level("INFO", logger="rag"):
+        r = rag.responder(consulta(CONSULTAS_SENSIBLES[0]), CONTADORA, "groq",
+                          llamar=Capturador(SIN_EVIDENCIA), coleccion=coleccion)
+    assert r["etapa"] == "OK" and r["requiere_humano"] is True and r["fuentes"] == []
+    assert r["salida"]["resumen"] == rag.TEXTO_SIN_EVIDENCIA
+    assert "Los documentos disponibles no responden" in caplog.text  # el original, solo en el log
+
+
 def test_broker_ve_estrategia_conversaciones_y_otras_operaciones(coleccion):
     def documentos(pregunta):
         return {r["documento"] for r in buscar(pregunta, BROKER, k=5, coleccion=coleccion)}

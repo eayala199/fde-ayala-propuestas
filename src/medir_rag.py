@@ -154,7 +154,8 @@ def tabla_exactas(lineas: list[str]) -> None:
 
 # Palabras que delatarían que existen documentos que el usuario no puede ver.
 PALABRAS_QUE_DELATAN = ["permiso", "acceso", "restringid", "podés consultar", "pueda ver",
-                        "puede ver", "podés ver", "disponibles para"]
+                        "puede ver", "podés ver", "disponible", "fragmento",
+                        "otros documentos"]
 
 
 def correr_preguntas(proveedor: str | None) -> list[dict]:
@@ -201,14 +202,14 @@ def tabla_modelo(lineas: list[str], proveedor: str | None) -> None:
     lineas += ["", f"**{correctas} de {len(PREGUNTAS)} correctas.**", ""]
 
 
-def punta_a_punta(proveedor: str | None) -> None:
-    """Solo las 10 preguntas; guarda resultados/medicion_rag_e2e_<version_prompt>.md."""
+def punta_a_punta(proveedor: str | None, sufijo: str = "") -> None:
+    """Solo las 10 preguntas; guarda resultados/medicion_rag_e2e_<version_prompt>[_<sufijo>].md."""
     version = CONFIG["rag"]["version_prompt"]
     filas = correr_preguntas(proveedor)
     r0 = filas[0]["r"]
     n = len(filas)
     no_se = [f for f in filas if f["p"]["tipo"] != "normal"]
-    lineas = [f"# Las 10 preguntas de punta a punta · `{version}`", "",
+    lineas = [f"# Las 10 preguntas de punta a punta · `{version}`{' · ' + sufijo if sufijo else ''}", "",
               f"Proveedor `{r0['proveedor']}`, modelo `{r0['modelo']}`, fragmentado "
               f"`{CONFIG['rag']['fragmentado']}`, k = {K}, umbral de similitud "
               f"{CONFIG['rag']['umbral_similitud']}. Fecha: {time.strftime('%Y-%m-%d')}.", "",
@@ -240,7 +241,7 @@ def punta_a_punta(proveedor: str | None) -> None:
     for f in filas:
         texto = f["resumen"] or f"(sin salida; motivo: {f['r'].get('motivo', '-')})"
         lineas.append(f"- **{f['p']['id']}** ({f['r']['etapa']}): {texto}")
-    salida = RAIZ / "resultados" / f"medicion_rag_e2e_{version}.md"
+    salida = RAIZ / "resultados" / f"medicion_rag_e2e_{version}{'_' + sufijo if sufijo else ''}.md"
     salida.write_text("\n".join(lineas) + "\n", encoding="utf-8")
     print("\n".join(lineas))
     print(f"\nGuardado en {salida.relative_to(RAIZ)}")
@@ -253,11 +254,13 @@ if __name__ == "__main__":
     parser.add_argument("--solo-punta-a-punta", action="store_true",
                         help="solo las 10 preguntas con el modelo; guarda "
                              "resultados/medicion_rag_e2e_<version_prompt>.md")
+    parser.add_argument("--sufijo", default="",
+                        help="con --solo-punta-a-punta: se agrega al nombre del archivo")
     parser.add_argument("--proveedor", help="por defecto, el de config.toml")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # la consola de Windows no es UTF-8
     if args.solo_punta_a_punta:
-        punta_a_punta(args.proveedor)
+        punta_a_punta(args.proveedor, args.sufijo)
         raise SystemExit
 
     lineas = ["# Medición del RAG (Pre-Entrega 3)", ""]

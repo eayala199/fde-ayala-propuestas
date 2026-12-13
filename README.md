@@ -120,7 +120,7 @@ cp .env.example .env          # en Windows: copy .env.example .env
 | **PE3** · Respuesta con fuentes, sin evidencia y restringida | `uv run python src/rag.py` |
 | **PE3** · Medir top-k e híbrida contra vectorial (sin clave) | `uv run python src/medir_rag.py` |
 | **PE3** · Además, las 10 preguntas de punta a punta con el modelo | `uv run python src/medir_rag.py --con-modelo` |
-| **PE3** · Solo las 10 preguntas, con costo y respuestas, por versión de prompt | `uv run python src/medir_rag.py --solo-punta-a-punta` |
+| **PE3** · Solo las 10 preguntas, con costo y respuestas, por versión de prompt | `uv run python src/medir_rag.py --solo-punta-a-punta [--sufijo texto_fijo]` |
 | **API** · Levantar la API HTTP para la web (ver [API](#api)) | `uv run uvicorn src.api:app --reload` |
 | **API** · Volver a indexar los PDF subidos después de una ingesta | `uv run python src/reindexar_subidos.py` |
 
@@ -252,25 +252,37 @@ Detalle completo en [resultados/medicion_rag.md](resultados/medicion_rag.md).
   correcta, las 2 sin respuesta devuelven `requiere_humano = true` y en las 2 restringidas la
   contadora no recibe nada del documento.
 - **`rag_v2` contra `rag_v1`** (Groq, `openai/gpt-oss-20b`, las mismas 10 preguntas; detalle en
-  [resultados/medicion_rag_e2e_rag_v2.md](resultados/medicion_rag_e2e_rag_v2.md)):
+  [resultados/medicion_rag_e2e_rag_v2.md](resultados/medicion_rag_e2e_rag_v2.md) y, con el texto
+  fijo, en
+  [resultados/medicion_rag_e2e_rag_v2_texto_fijo.md](resultados/medicion_rag_e2e_rag_v2_texto_fijo.md)):
 
-  | Métrica | `rag_v1` (2026-12-03) | `rag_v2` (2026-12-13) |
-  |---|---|---|
-  | Aciertos | 10/10 | 10/10 |
-  | "No sé" correctos (2 sin respuesta + 2 restringidas) | 4/4 | 4/4 |
-  | Filtraciones a la contadora | 0 | 0 |
-  | Respuestas que mencionan permisos | sin medir | 0 |
-  | Tokens promedio (entrada / salida) | 3210 (2443 / 766) | 3234 (2459 / 775) |
-  | Costo promedio por pregunta (USD) | 0,000627 | 0,000633 |
-  | Latencia promedio (ms) | 12.367 | 8.603 |
+  | Métrica | `rag_v1` (2026-12-03) | `rag_v2` (2026-12-13) | `rag_v2` + texto fijo (2026-12-13) |
+  |---|---|---|---|
+  | Aciertos | 10/10 | 10/10 | 10/10 |
+  | "No sé" correctos (2 sin respuesta + 2 restringidas) | 4/4 | 4/4 | 4/4 |
+  | Filtraciones a la contadora | 0 | 0 | 0 |
+  | Respuestas con palabras prohibidas* | sin medir | 0 (P07–P10 hablaban de "los fragmentos") | 1 (P01) |
+  | Tokens promedio (entrada / salida) | 3210 (2443 / 766) | 3234 (2459 / 775) | 3142 (2459 / 683) |
+  | Costo promedio por pregunta (USD) | 0,000627 | 0,000633 | 0,000587 |
+  | Latencia promedio (ms) | 12.367 | 8.603 | 4.204 |
+
+  \* La segunda columna se midió con la lista vieja (permiso, acceso, restringido, podés
+  consultar…). La tercera suma "disponible", "fragmento" y "otros documentos"; con esa lista, la
+  segunda corrida habría dado 4 (P07–P10 hablaban de "los fragmentos"). En el archivo de la tercera corrida la columna sigue llamándose
+  "Delata permisos", pero usa la lista nueva.
 
   Ninguna métrica empeora. `rag_v2` suma ~16 tokens de entrada por pregunta (la regla 2 es más
   larga): +1 % de costo. La latencia del plan gratuito de Groq varía mucho entre corridas (de 1 a
   35 s por pregunta), así que la baja no se le atribuye al prompt. El costo de `rag_v1` se calculó
-  con sus tokens y los precios de `config.toml` (esa corrida no guardaba el costo). Pendiente: en
-  P09 y P10 (restringidas, contadora) el modelo dice "en los fragmentos disponibles"; no nombra
-  permisos, pero "disponibles" y "fragmentos" son palabras que conviene revisar.
-- **Permisos:** 44 pruebas en `tests/test_rag.py`. Entre ellas, por cada rol: la contadora no recibe
+  con sus tokens y los precios de `config.toml` (esa corrida no guardaba el costo).
+  **Texto fijo:** en la segunda corrida, P09 y P10 (restringidas, contadora) decían "en los
+  fragmentos disponibles". Ahora, cuando el modelo no cita nada y deriva a una persona, Python
+  reemplaza su texto por el fijo (ver Seguridad), y P07–P10 salen con "No encontré esta información
+  en los documentos. Lo tiene que revisar una persona." **Pendiente:** en P01 (una respuesta normal,
+  con cita) el modelo nombra el id interno: "(fragmento op001_tasacion#002)"; P03 hace lo mismo
+  sin la palabra "fragmento". No delata documentos ajenos (es el mismo que cita), pero son ids
+  internos que el usuario no debería ver.
+- **Permisos:** 45 pruebas en `tests/test_rag.py`. Entre ellas, por cada rol: la contadora no recibe
   nada restringido en 7 consultas sensibles × 3 modos de búsqueda, ni en los resultados ni en el
   prompt (se captura el prompt completo); y el broker sí ve la estrategia, las conversaciones y la
   OP-002 (control positivo).
@@ -337,8 +349,15 @@ llegan al repositorio. **Para el curso**, con `CARPETA_DOCUMENTOS=documentos` y
 - Los permisos siguen aplicándose dentro de la consulta a ChromaDB (`filtro_permisos`). El texto de
   cada cita se vuelve a leer con el mismo filtro.
 - **Una respuesta sin evidencia no delata que existan documentos ocultos.** El texto de
-  `SIN_EVIDENCIA` es "No encontré esta información en los documentos" y el `motivo` sin fragmentos
-  es "ningún fragmento coincide con la consulta": nada de "los documentos que podés consultar".
+  `SIN_EVIDENCIA` es "No encontré esta información en los documentos. Lo tiene que revisar una
+  persona." y el `motivo` es "ningún documento coincide con la consulta" o "la coincidencia más
+  cercana tiene similitud X, menor al umbral Y": nada de "los documentos que podés consultar".
+- **Sin citas, el texto del modelo no se muestra.** Si el modelo respondió con `requiere_humano =
+  true` y sin fuentes, `responder()` reemplaza su resumen por ese mismo texto fijo
+  (`TEXTO_SIN_EVIDENCIA` en `src/rag.py`); la API hace lo mismo si no queda ninguna cita después de
+  releerlas con el filtro de permisos. Es determinístico: no depende de que el modelo obedezca el
+  prompt. El texto original del modelo va solo al log interno (logger `rag`, nivel INFO), nunca a
+  la respuesta.
   Por la misma razón el prompt pasó a **`rag_v2`** (`prompts/rag_v2.txt`): la regla 2 ya no pide
   decir que no hay evidencia "en los documentos disponibles", sino "en los documentos", y le
   prohíbe al modelo mencionar permisos, accesos u otros documentos. `rag_v1.txt` queda sin cambios
@@ -415,13 +434,15 @@ estaba corriendo durante la re-ingesta, vuelve a abrir la colección sola en la 
 
 ### Pruebas
 
-`tests/test_api.py` (61 pruebas, sin API key: modelo simulado y bases temporales): sin `X-API-Key`
+`tests/test_api.py` (70 pruebas, sin API key: modelo simulado y bases temporales): sin `X-API-Key`
 o con una incorrecta → 401, aunque el cuerpo sea inválido; sin `API_KEY` configurada → 503; la contadora no puede subir
 documentos → 403; en 7 consultas sensibles la contadora no recibe ningún fragmento restringido, ni
 en las citas ni en el prompt (el modelo simulado cita todo lo que recibe, y un control positivo
 comprueba que el broker sí lo recibe); para la contadora, ni el texto, ni el motivo ni los
-errores mencionan permisos, accesos o restricciones (sin fragmentos, similitud baja, salida
-inválida y respuesta OK); pregunta corta → 422 con el mensaje en español y sin gastar
+errores contienen "permiso", "acceso", "restringido", "podés consultar", "disponible",
+"fragmento" ni "otros documentos" (sin fragmentos, similitud baja, salida inválida y respuesta
+OK); sin citas y con `requiere_humano = true`, el texto es el fijo, y el original del modelo
+queda solo en el log; pregunta corta → 422 con el mensaje en español y sin gastar
 tokens; 429 del proveedor; una sección por página, roles por defecto y roles inválidos; y que los
 PDF vuelven a la base después de una ingesta.
 

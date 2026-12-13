@@ -16,6 +16,7 @@ Flujo:
 
 import argparse
 import json
+import logging
 import time
 
 from pydantic import ValidationError
@@ -28,6 +29,20 @@ from proveedores import PROVEEDORES, falta_clave, llamar_modelo, proveedor_activ
 from usuarios import BROKER, CONTADORA, Usuario
 
 RAG = CONFIG["rag"]
+log = logging.getLogger("rag")
+
+# Lo que ve el usuario cuando no hay evidencia. Es fijo a propósito: un texto escrito por el
+# modelo puede insinuar que hay documentos que el usuario no puede ver ("en los fragmentos
+# disponibles"). Este no dice nada de permisos, accesos ni de otros documentos.
+TEXTO_SIN_EVIDENCIA = "No encontré esta información en los documentos. Lo tiene que revisar una persona."
+
+
+def ocultar_resumen_sin_fuentes(resumen: str, hay_fuentes: bool, requiere_humano: bool) -> str:
+    """Sin fuentes y derivada a una persona -> texto fijo. El original va solo al log interno."""
+    if requiere_humano and not hay_fuentes:
+        log.info("Resumen del modelo reemplazado por el texto fijo (sin fuentes): %r", resumen)
+        return TEXTO_SIN_EVIDENCIA
+    return resumen
 
 
 def armar_prompt_rag() -> str:
@@ -39,11 +54,11 @@ def armar_prompt_rag() -> str:
 def evaluar_evidencia(fragmentos: list[dict]) -> str | None:
     """Python decide si vale la pena llamar al modelo. Devuelve el motivo si NO hay evidencia."""
     if not fragmentos:
-        return "ningún fragmento coincide con la consulta"
+        return "ningún documento coincide con la consulta"
     similitudes = [f["similitud"] for f in fragmentos if f.get("similitud") is not None]
     mejor = max(similitudes, default=0.0)
     if mejor < RAG["umbral_similitud"]:
-        return (f"el fragmento más parecido tiene similitud {mejor:.2f}, "
+        return (f"la coincidencia más cercana tiene similitud {mejor:.2f}, "
                 f"menor al umbral {RAG['umbral_similitud']}")
     return None
 
@@ -114,10 +129,13 @@ def responder(entrada: dict | Entrada, usuario: Usuario, proveedor: str | None =
 
     respuesta: RespuestaRAG = r["objeto"]
     por_id = {f["fragmento_id"]: f for f in fragmentos}
+    salida = respuesta.model_dump(mode="json", exclude={"fuentes", "requiere_humano"})
+    salida["resumen"] = ocultar_resumen_sin_fuentes(salida["resumen"], bool(respuesta.fuentes),
+                                                    respuesta.requiere_humano)
     return armar_resultado(
         True, "OK", proveedor, r["intentos"], r["tokens_entrada"], r["tokens_salida"], inicio,
         version, **base,
-        salida=respuesta.model_dump(mode="json", exclude={"fuentes", "requiere_humano"}),
+        salida=salida,
         fuentes=[describir_fuente(por_id[f]) for f in respuesta.fuentes],
         requiere_humano=respuesta.requiere_humano)
 
