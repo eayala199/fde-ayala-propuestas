@@ -20,6 +20,7 @@ Guarda las tablas en resultados/medicion_rag.md para pegarlas en el PDF.
 
 import argparse
 import json
+import re
 import sys
 import time
 
@@ -27,7 +28,7 @@ from busqueda import buscar
 from configuracion import CONFIG, RAIZ
 from contratos import normalizar
 from ingesta import ingestar
-from rag import responder
+from rag import ID_INTERNO, responder
 from usuarios import BROKER, CONTADORA
 
 USUARIOS = {"broker": BROKER, "contadora": CONTADORA}
@@ -171,8 +172,9 @@ def correr_preguntas(proveedor: str | None) -> list[dict]:
         fuga = p["tipo"] == "restringida" and any(
             i.startswith(p["documento_esperado"]) for i in r.get("fragmentos_recuperados", []))
         resumen = (r.get("salida") or {}).get("resumen", "")
-        delata = [w for w in PALABRAS_QUE_DELATAN
-                  if w in f"{resumen} {r.get('motivo', '')}".lower()]
+        visible = f"{resumen} {r.get('motivo', '')}"
+        delata = [w for w in PALABRAS_QUE_DELATAN if w in visible.lower()]
+        delata += [f"id {i}" for i in re.findall(rf"\b{ID_INTERNO}\b", visible)]
         if p["tipo"] == "normal":
             ok = humano is False and p["documento_esperado"] in fuentes
         else:
@@ -180,7 +182,7 @@ def correr_preguntas(proveedor: str | None) -> list[dict]:
         filas.append({"p": p, "r": r, "fuentes": fuentes, "humano": humano, "fuga": fuga,
                       "ok": ok, "resumen": resumen, "delata": delata})
         print(f"{p['id']}: {r['etapa']} requiere_humano={humano} fuentes={fuentes} -> "
-              f"{'ok' if ok else 'MAL'}{' DELATA ' + str(delata) if delata else ''}")
+              f"{'ok' if ok else 'MAL'}{' TEXTO INAPROPIADO ' + str(delata) if delata else ''}")
         if r["intentos"]:
             time.sleep(CONFIG["medicion"]["pausa_segundos"])  # límite por minuto del plan gratis
     return filas
@@ -214,7 +216,7 @@ def punta_a_punta(proveedor: str | None, sufijo: str = "") -> None:
               f"`{CONFIG['rag']['fragmentado']}`, k = {K}, umbral de similitud "
               f"{CONFIG['rag']['umbral_similitud']}. Fecha: {time.strftime('%Y-%m-%d')}.", "",
               "| Pregunta | Rol | Tipo | Etapa | requiere_humano (esperado / obtenido) | Fuentes "
-              "| ¿Correcto? | Fuga | Delata permisos | Tokens (entrada/salida) | Costo USD "
+              "| ¿Correcto? | Fuga | Texto inapropiado | Tokens (entrada/salida) | Costo USD "
               "| Latencia ms |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for f in filas:
@@ -233,7 +235,8 @@ def punta_a_punta(proveedor: str | None, sufijo: str = "") -> None:
                f"| {sum(f['humano'] is True for f in no_se)}/{len(no_se)} |",
                f"| Filtraciones (documento restringido en lo recuperado) "
                f"| {sum(f['fuga'] for f in filas)} |",
-               f"| Respuestas que mencionan permisos | {sum(bool(f['delata']) for f in filas)} |",
+               f"| Respuestas con texto inapropiado (palabras prohibidas o ids internos) "
+               f"| {sum(bool(f['delata']) for f in filas)} |",
                f"| Tokens promedio por pregunta | {tokens / n:.0f} |",
                f"| Costo promedio por pregunta (USD) | {sum(f['r']['costo_usd'] for f in filas) / n:.6f} |",
                f"| Latencia promedio (ms) | {sum(f['r']['latencia_ms'] for f in filas) / n:.0f} |",

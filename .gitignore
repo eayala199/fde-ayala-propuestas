@@ -17,3 +17,6 @@ Thumbs.db
 datos/
 *.pdf
 *.pdf.json
+
+# Logs internos (logs/rag.log guarda textos del modelo que no se muestran al usuario)
+logs/

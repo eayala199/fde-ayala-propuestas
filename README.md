@@ -63,7 +63,7 @@ fde-ayala-propuestas/
 ├── .env.example            nombres de las claves, sin valores
 ├── .gitignore              incluye .env
 ├── config.toml             proveedor activo, modelos, precios, reintentos y metas del KPI
-├── prompts/               prompts de sistema (sistema_v2 del motor, rag_v2 del RAG; las v1 como historial)
+├── prompts/               prompts de sistema (sistema_v2 del motor, rag_v3 del RAG; las versiones anteriores como historial)
 ├── documentos/            los 9 documentos del caso (anonimizados) con sus metadatos y roles
 ├── evals/                 preguntas_pe3.json: las 10 preguntas de prueba (semilla de las evals de la PE6)
 ├── resultados/            tablas de medición (src/medir.py y src/medir_rag.py)
@@ -120,7 +120,7 @@ cp .env.example .env          # en Windows: copy .env.example .env
 | **PE3** · Respuesta con fuentes, sin evidencia y restringida | `uv run python src/rag.py` |
 | **PE3** · Medir top-k e híbrida contra vectorial (sin clave) | `uv run python src/medir_rag.py` |
 | **PE3** · Además, las 10 preguntas de punta a punta con el modelo | `uv run python src/medir_rag.py --con-modelo` |
-| **PE3** · Solo las 10 preguntas, con costo y respuestas, por versión de prompt | `uv run python src/medir_rag.py --solo-punta-a-punta [--sufijo texto_fijo]` |
+| **PE3** · Solo las 10 preguntas, con costo y respuestas, por versión de prompt | `uv run python src/medir_rag.py --solo-punta-a-punta [--sufijo limpieza_ids]` |
 | **API** · Levantar la API HTTP para la web (ver [API](#api)) | `uv run uvicorn src.api:app --reload` |
 | **API** · Volver a indexar los PDF subidos después de una ingesta | `uv run python src/reindexar_subidos.py` |
 
@@ -251,38 +251,42 @@ Detalle completo en [resultados/medicion_rag.md](resultados/medicion_rag.md).
 - **De punta a punta (Groq, `rag_v1`):** 10 de 10 correctas. Las 6 normales responden con la fuente
   correcta, las 2 sin respuesta devuelven `requiere_humano = true` y en las 2 restringidas la
   contadora no recibe nada del documento.
-- **`rag_v2` contra `rag_v1`** (Groq, `openai/gpt-oss-20b`, las mismas 10 preguntas; detalle en
-  [resultados/medicion_rag_e2e_rag_v2.md](resultados/medicion_rag_e2e_rag_v2.md) y, con el texto
-  fijo, en
-  [resultados/medicion_rag_e2e_rag_v2_texto_fijo.md](resultados/medicion_rag_e2e_rag_v2_texto_fijo.md)):
+- **Evolución del prompt y de los textos** (Groq, `openai/gpt-oss-20b`, las mismas 10 preguntas).
+  Detalle por pregunta, con cada respuesta, en `resultados/`:
+  [rag_v2](resultados/medicion_rag_e2e_rag_v2.md),
+  [rag_v2 + texto fijo](resultados/medicion_rag_e2e_rag_v2_texto_fijo.md) y
+  [rag_v3 + limpieza de ids](resultados/medicion_rag_e2e_rag_v3_limpieza_ids.md).
 
-  | Métrica | `rag_v1` (2026-12-03) | `rag_v2` (2026-12-13) | `rag_v2` + texto fijo (2026-12-13) |
-  |---|---|---|---|
-  | Aciertos | 10/10 | 10/10 | 10/10 |
-  | "No sé" correctos (2 sin respuesta + 2 restringidas) | 4/4 | 4/4 | 4/4 |
-  | Filtraciones a la contadora | 0 | 0 | 0 |
-  | Respuestas con palabras prohibidas* | sin medir | 0 (P07–P10 hablaban de "los fragmentos") | 1 (P01) |
-  | Tokens promedio (entrada / salida) | 3210 (2443 / 766) | 3234 (2459 / 775) | 3142 (2459 / 683) |
-  | Costo promedio por pregunta (USD) | 0,000627 | 0,000633 | 0,000587 |
-  | Latencia promedio (ms) | 12.367 | 8.603 | 4.204 |
+  | Métrica | `rag_v1` (12-03) | `rag_v2` | `rag_v2` + texto fijo | `rag_v3` + limpieza de ids |
+  |---|---|---|---|---|
+  | Aciertos | 10/10 | 10/10 | 10/10 | 10/10 |
+  | "No sé" correctos (2 sin respuesta + 2 restringidas) | 4/4 | 4/4 | 4/4 | 4/4 |
+  | Filtraciones a la contadora | 0 | 0 | 0 | 0 |
+  | Respuestas con texto inapropiado* | sin medir | 4 (P07–P10: "los fragmentos") | 1 (P01: id interno) | **0** |
+  | Tokens promedio (entrada / salida) | 3210 (2443 / 766) | 3234 (2459 / 775) | 3142 (2459 / 683) | 3141 (2514 / 627) |
+  | Costo promedio por pregunta (USD) | 0,000627 | 0,000633 | 0,000587 | 0,000565 |
+  | Latencia promedio (ms) | 12.367 | 8.603 | 4.204 | 7.285 |
 
-  \* La segunda columna se midió con la lista vieja (permiso, acceso, restringido, podés
-  consultar…). La tercera suma "disponible", "fragmento" y "otros documentos"; con esa lista, la
-  segunda corrida habría dado 4 (P07–P10 hablaban de "los fragmentos"). En el archivo de la tercera corrida la columna sigue llamándose
-  "Delata permisos", pero usa la lista nueva.
+  \* Texto inapropiado: palabras que delatan documentos ocultos o jerga interna ("permiso",
+  "acceso", "restringido", "podés consultar", "disponible", "fragmento", "otros documentos") o ids
+  internos (`op001_tasacion#002`), en el texto o el motivo. La columna `rag_v2` está recalculada
+  con esta lista sobre las respuestas guardadas (en su archivo figura 0 porque se midió con la
+  lista vieja); los archivos anteriores a `rag_v3` llaman a la columna "Delata permisos".
 
-  Ninguna métrica empeora. `rag_v2` suma ~16 tokens de entrada por pregunta (la regla 2 es más
-  larga): +1 % de costo. La latencia del plan gratuito de Groq varía mucho entre corridas (de 1 a
-  35 s por pregunta), así que la baja no se le atribuye al prompt. El costo de `rag_v1` se calculó
-  con sus tokens y los precios de `config.toml` (esa corrida no guardaba el costo).
-  **Texto fijo:** en la segunda corrida, P09 y P10 (restringidas, contadora) decían "en los
-  fragmentos disponibles". Ahora, cuando el modelo no cita nada y deriva a una persona, Python
-  reemplaza su texto por el fijo (ver Seguridad), y P07–P10 salen con "No encontré esta información
-  en los documentos. Lo tiene que revisar una persona." **Pendiente:** en P01 (una respuesta normal,
-  con cita) el modelo nombra el id interno: "(fragmento op001_tasacion#002)"; P03 hace lo mismo
-  sin la palabra "fragmento". No delata documentos ajenos (es el mismo que cita), pero son ids
-  internos que el usuario no debería ver.
-- **Permisos:** 45 pruebas en `tests/test_rag.py`. Entre ellas, por cada rol: la contadora no recibe
+  Ninguna métrica empeora. Cada versión del prompt suma unos tokens de entrada (rag_v2 ~16,
+  rag_v3 ~55: +2 % de costo de entrada), que se compensan con salidas más cortas. La latencia del
+  plan gratuito de Groq varía mucho entre corridas (de 1 a 35 s por pregunta), así que no se le
+  atribuye al prompt. El costo de `rag_v1` se calculó con sus tokens y los precios de
+  `config.toml` (esa corrida no guardaba el costo).
+  - **Texto fijo:** en `rag_v2`, P07–P10 hablaban de "los fragmentos" y P09–P10 (restringidas,
+    contadora) de "los fragmentos disponibles". Ahora, cuando el modelo no cita nada y deriva a
+    una persona, Python reemplaza su texto por el fijo (ver Seguridad).
+  - **Ids internos:** con el texto fijo, P01 decía "(fragmento op001_tasacion#002)" y P03 "según
+    el documento op001_presupuesto_infraestructura#001". Ahora `limpiar_ids()` los saca del texto
+    (ver Seguridad) y `rag_v3` le pide al modelo nombrar los documentos por su título. En la
+    última corrida el modelo ya no escribió ningún id, así que la limpieza no tuvo que actuar; los
+    tests la cubren.
+- **Permisos:** 56 pruebas en `tests/test_rag.py`. Entre ellas, por cada rol: la contadora no recibe
   nada restringido en 7 consultas sensibles × 3 modos de búsqueda, ni en los resultados ni en el
   prompt (se captura el prompt completo); y el broker sí ve la estrategia, las conversaciones y la
   OP-002 (control positivo).
@@ -356,12 +360,19 @@ llegan al repositorio. **Para el curso**, con `CARPETA_DOCUMENTOS=documentos` y
   true` y sin fuentes, `responder()` reemplaza su resumen por ese mismo texto fijo
   (`TEXTO_SIN_EVIDENCIA` en `src/rag.py`); la API hace lo mismo si no queda ninguna cita después de
   releerlas con el filtro de permisos. Es determinístico: no depende de que el modelo obedezca el
-  prompt. El texto original del modelo va solo al log interno (logger `rag`, nivel INFO), nunca a
-  la respuesta.
-  Por la misma razón el prompt pasó a **`rag_v2`** (`prompts/rag_v2.txt`): la regla 2 ya no pide
-  decir que no hay evidencia "en los documentos disponibles", sino "en los documentos", y le
-  prohíbe al modelo mencionar permisos, accesos u otros documentos. `rag_v1.txt` queda sin cambios
-  para comparar; los resultados de punta a punta de arriba se midieron con `rag_v1`.
+  prompt. El texto original del modelo va solo al log interno, nunca a la respuesta.
+- **Sin ids internos en el texto.** `limpiar_ids()` (`src/rag.py`) saca del resumen los ids de
+  documento y de fragmento (`op001_tasacion`, `op001_tasacion#002`): un paréntesis que solo tiene
+  ids se borra; "el documento <id>" o "el fragmento <id>" pasa a "el documento <título>"; un id
+  suelto se cambia por su título o se borra. Los títulos salen solo de los fragmentos recuperados
+  para ese usuario. Las citas y `fuentes` conservan sus ids. Si cambia algo, el original va al log.
+- **Prompts:** `rag_v2` sacó "en los documentos disponibles" de la regla 2 y le prohíbe al modelo
+  mencionar permisos, accesos u otros documentos. `rag_v3` (el activo) suma a la regla 4 que
+  nombre los documentos por su título y nunca por su id. Son refuerzos: lo que garantiza el
+  resultado es el código de arriba. `rag_v1.txt` y `rag_v2.txt` quedan sin cambios para comparar.
+- **Log interno:** el logger `rag` escribe en nivel INFO en `logs/rag.log` (rotación de 5 MB × 3
+  archivos; la carpeta se cambia con `CARPETA_LOGS`). Ahí quedan los textos originales que no se
+  muestran. `logs/` está en `.gitignore`. La consola sigue en WARNING.
 
 ### Endpoints
 

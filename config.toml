@@ -35,8 +35,8 @@ rrf_k = 60                            # constante de Reciprocal Rank Fusion (val
 # Evidencia mínima: si el mejor fragmento tiene una similitud coseno menor a esto, no se llama al
 # modelo y se devuelve requiere_humano = true. Calibrado con las 10 preguntas de evals/.
 umbral_similitud = 0.35
-prompt = "prompts/rag_v2.txt"         # rag_v1 queda en prompts/ para comparar
-version_prompt = "rag_v2"
+prompt = "prompts/rag_v3.txt"         # rag_v1 y rag_v2 quedan en prompts/ para comparar
+version_prompt = "rag_v3"
 
 # Dos configuraciones de fragmentado para comparar (src/medir_rag.py). Ningún fragmento cruza el
 # límite de una sección: así nunca mezcla texto con permisos distintos.

@@ -26,7 +26,9 @@ from proveedores import (
     proveedor_activo,
 )
 
-logging.basicConfig(level=logging.WARNING, format="%(levelname)s | %(message)s")
+_consola = logging.StreamHandler()
+_consola.setLevel(logging.WARNING)  # la consola sigue en WARNING aunque el logger "rag" acepte INFO
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s | %(message)s", handlers=[_consola])
 log = logging.getLogger("motor")
 
 

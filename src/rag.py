@@ -17,7 +17,11 @@ Flujo:
 import argparse
 import json
 import logging
+import os
+import re
 import time
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -30,6 +34,63 @@ from usuarios import BROKER, CONTADORA, Usuario
 
 RAG = CONFIG["rag"]
 log = logging.getLogger("rag")
+
+
+def configurar_log_archivo() -> None:
+    """El logger "rag" escribe INFO en logs/rag.log (rotación: 5 MB x 3). No se sube a git.
+
+    CARPETA_LOGS cambia la carpeta (los tests usan una temporal). La consola sigue en WARNING:
+    el handler de consola de motor.py filtra por nivel.
+    """
+    if any(isinstance(h, RotatingFileHandler) for h in log.handlers):
+        return
+    carpeta = Path(os.getenv("CARPETA_LOGS") or RAIZ / "logs")
+    carpeta.mkdir(parents=True, exist_ok=True)
+    archivo = RotatingFileHandler(carpeta / "rag.log", maxBytes=5 * 1024 * 1024, backupCount=3,
+                                  encoding="utf-8", delay=True)
+    archivo.setLevel(logging.INFO)
+    archivo.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(message)s"))
+    log.addHandler(archivo)
+    log.setLevel(logging.INFO)
+
+
+configurar_log_archivo()
+
+# Ids internos: de documento (op001_tasacion, manual_maestro) y de fragmento (op001_tasacion#002).
+# Siempre en minúsculas con guion bajo: el español normal y los códigos del caso (TAS-2026-0412,
+# PL-A-02) no tienen esa forma.
+ID_INTERNO = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?:#\d+)?"
+_PARENTESIS_CON_IDS = re.compile(
+    r"\s*\(\s*(?:(?:el\s+|la\s+)?(?:fragmentos?|documentos?|fuentes?)\s*:?\s*)?"
+    rf"{ID_INTERNO}(?:\s*(?:,|y)\s*{ID_INTERNO})*\s*\)")
+_ID_CON_ETIQUETA = re.compile(rf"\b(?:fragmento|documento)\s+({ID_INTERNO})\b")
+_ID_SUELTO = re.compile(rf"\b{ID_INTERNO}\b")
+
+
+def limpiar_ids(texto: str, titulos: dict[str, str] | None = None) -> str:
+    """Saca del texto para el usuario los ids internos de documento y de fragmento.
+
+    - "(fragmento op001_tasacion#002)" o "(op001_tasacion#002, op001_x#001)" -> se borra.
+    - "el documento op001_presupuesto_infraestructura#001" o "el fragmento ..." -> "el documento
+      <título>" si se conoce el título, si no "el documento".
+    - Un id suelto -> su título si se conoce; si no, se borra.
+    Determinística: no llama al modelo. Un texto sin ids queda igual.
+    """
+    titulos = titulos or {}
+
+    def titulo(id_: str) -> str:
+        return titulos.get(id_) or titulos.get(id_.split("#")[0], "")
+
+    nuevo = _PARENTESIS_CON_IDS.sub("", texto)
+    nuevo = _ID_CON_ETIQUETA.sub(lambda m: f"documento {titulo(m[1])}".rstrip(), nuevo)
+    nuevo = _ID_SUELTO.sub(lambda m: titulo(m[0]), nuevo)
+    if nuevo == texto:
+        return texto
+    nuevo = re.sub(r"\(\s*\)", "", nuevo)
+    nuevo = re.sub(r"[ \t]{2,}", " ", nuevo)
+    nuevo = re.sub(r"\s+([.,;:)])", r"\1", nuevo)
+    nuevo = re.sub(r",\s*([.;:])", r"\1", nuevo)
+    return nuevo.strip()
 
 # Lo que ve el usuario cuando no hay evidencia. Es fijo a propósito: un texto escrito por el
 # modelo puede insinuar que hay documentos que el usuario no puede ver ("en los fragmentos
@@ -132,6 +193,12 @@ def responder(entrada: dict | Entrada, usuario: Usuario, proveedor: str | None =
     salida = respuesta.model_dump(mode="json", exclude={"fuentes", "requiere_humano"})
     salida["resumen"] = ocultar_resumen_sin_fuentes(salida["resumen"], bool(respuesta.fuentes),
                                                     respuesta.requiere_humano)
+    # Los ids internos no van en el texto (sí en las fuentes/citas). Títulos solo de lo recuperado.
+    titulos = {f["documento"]: f["titulo"] for f in fragmentos}
+    limpio = limpiar_ids(salida["resumen"], titulos)
+    if limpio != salida["resumen"]:
+        log.info("Ids internos sacados del resumen. Original: %r", salida["resumen"])
+    salida["resumen"] = limpio
     return armar_resultado(
         True, "OK", proveedor, r["intentos"], r["tokens_entrada"], r["tokens_salida"], inicio,
         version, **base,

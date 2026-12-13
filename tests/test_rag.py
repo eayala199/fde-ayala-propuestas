@@ -4,6 +4,7 @@ Usan una base ChromaDB temporal, ingerida desde documentos/ una sola vez por ses
 """
 
 import json
+import logging
 
 import pytest
 from pydantic import ValidationError
@@ -281,3 +282,77 @@ def test_entrada_invalida_no_busca_ni_llama(coleccion):
     r = rag.responder({"id_operacion": "OP-1", "tipo_fuente": "mail", "texto": "corto"},
                       CONTADORA, "groq", llamar=ModeloSimulado([]), coleccion=coleccion)
     assert r["etapa"] == "VALIDACION_ENTRADA" and r["tokens_entrada"] == 0
+
+
+# --- Ids internos fuera del texto para el usuario ---------------------------------------
+TITULOS = {"op001_tasacion": "Informe de tasación TAS-2026-0412 (Proyecto A)",
+           "op001_presupuesto_infraestructura": "Presupuesto de infraestructura PRES-INF-0923 "
+                                                "(Proyecto A)"}
+
+
+@pytest.mark.parametrize("texto, esperado", [
+    # id entre paréntesis, con y sin la palabra "fragmento"
+    ("El valor de realización es USD 845.814, según el informe de tasación "
+     "(fragmento op001_tasacion#002).",
+     "El valor de realización es USD 845.814, según el informe de tasación."),
+    ("La tasa es del 14% anual (op001_condiciones_financiacion#003, op001_tasacion#001).",
+     "La tasa es del 14% anual."),
+    # id suelto, después de "el documento": se cambia por el título
+    ("Cotiza ARS 1.269.871.645 según el documento op001_presupuesto_infraestructura#001.",
+     "Cotiza ARS 1.269.871.645 según el documento Presupuesto de infraestructura PRES-INF-0923 "
+     "(Proyecto A)."),
+    # id suelto sin título conocido: se borra y la frase queda bien puntuada
+    ("Sale del fragmento op009_desconocido#004, revisalo.", "Sale del documento, revisalo."),
+    ("Según op001_tasacion, vale USD 845.814.",
+     "Según Informe de tasación TAS-2026-0412 (Proyecto A), vale USD 845.814."),
+])
+def test_limpiar_ids(texto, esperado):
+    assert rag.limpiar_ids(texto, TITULOS) == esperado
+
+
+@pytest.mark.parametrize("texto", [
+    "El plano PL-A-02 dibuja 168 lotes; la tasación TAS-2026-0412 es de USD 845.814.",
+    "La línea LP-DES-48 ofrece 36 meses al 14 % anual (tasa fija).",
+    "No encontré esta información en los documentos. Lo tiene que revisar una persona.",
+])
+def test_limpiar_ids_no_toca_un_texto_sin_ids(texto):
+    assert rag.limpiar_ids(texto, TITULOS) == texto
+
+
+def test_responder_limpia_ids_del_resumen_pero_no_de_las_fuentes(coleccion):
+    f = buscar(PREGUNTA_TASACION, CONTADORA, k=3, coleccion=coleccion)[0]
+    datos = json.loads(respuesta_tasacion(f["fragmento_id"]))
+    datos["resumen"] = f"El valor de realización es USD 845.814 (fragmento {f['fragmento_id']})."
+    modelo = ModeloSimulado([json.dumps(datos)])
+    r = rag.responder(consulta(PREGUNTA_TASACION), CONTADORA, "groq", llamar=modelo,
+                      coleccion=coleccion)
+    assert r["etapa"] == "OK"
+    assert r["salida"]["resumen"] == "El valor de realización es USD 845.814."
+    assert r["fuentes"][0]["fragmento_id"] == f["fragmento_id"]  # las citas siguen con su id
+
+
+def test_el_log_del_rag_va_a_un_archivo_con_rotacion():
+    from logging.handlers import RotatingFileHandler
+    archivos = [h for h in rag.log.handlers if isinstance(h, RotatingFileHandler)]
+    assert len(archivos) == 1
+    assert archivos[0].maxBytes == 5 * 1024 * 1024 and archivos[0].backupCount == 3
+    assert archivos[0].level == logging.INFO and rag.log.isEnabledFor(logging.INFO)
+    assert "logs_rag_" in archivos[0].baseFilename  # en los tests, nunca logs/ del repositorio
+
+
+def test_info_va_al_archivo_y_no_a_la_consola(tmp_path):
+    """En un proceso aparte (como la API o medir_rag): INFO al archivo, la consola en WARNING."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    codigo = ("import rag; rag.log.info('texto original del modelo'); "
+              "rag.log.warning('aviso para la consola')")
+    entorno = {**os.environ, "CARPETA_LOGS": str(tmp_path), "PYTHONIOENCODING": "utf-8"}
+    r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True,
+                       encoding="utf-8", env=entorno, cwd=Path(rag.__file__).parent, check=True)
+    assert "texto original del modelo" not in r.stdout + r.stderr
+    assert "aviso para la consola" in r.stderr
+    log = (tmp_path / "rag.log").read_text(encoding="utf-8")
+    assert "INFO | texto original del modelo" in log and "aviso para la consola" in log
