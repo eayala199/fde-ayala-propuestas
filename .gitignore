@@ -12,3 +12,8 @@ __pycache__/
 Thumbs.db
 .vscode/
 .chroma/
+
+# Datos reales de la API: PDF subidos, sus metadatos y la base vectorial. Nunca al repositorio.
+datos/
+*.pdf
+*.pdf.json

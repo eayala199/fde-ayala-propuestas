@@ -79,8 +79,10 @@ fde-ayala-propuestas/
 │   ├── ingesta.py          ingestar(): leer, limpiar, fragmentar y guardar en ChromaDB
 │   ├── busqueda.py         buscar(): vectorial + BM25 fusionadas con RRF, filtradas por rol
 │   ├── rag.py              responder(): Salida de la PE2 + fuentes + requiere_humano
-│   └── medir_rag.py        top-k con 2 fragmentados, híbrida contra vectorial, 10 preguntas
-└── tests/                 87 pruebas sin API key: test_motor.py (43) y test_rag.py (44)
+│   ├── medir_rag.py        top-k con 2 fragmentados, híbrida contra vectorial, 10 preguntas
+│   ├── api.py              API HTTP (FastAPI) para la web: /salud, /preguntar, /documentos
+│   └── reindexar_subidos.py indexa los PDF subidos (una sección por página) y los re-indexa
+└── tests/                 119 pruebas sin API key: test_motor.py (43), test_rag.py (44) y test_api.py (32)
 ```
 
 ## Cómo correrlo desde un clon limpio
@@ -118,6 +120,8 @@ cp .env.example .env          # en Windows: copy .env.example .env
 | **PE3** · Respuesta con fuentes, sin evidencia y restringida | `uv run python src/rag.py` |
 | **PE3** · Medir top-k e híbrida contra vectorial (sin clave) | `uv run python src/medir_rag.py` |
 | **PE3** · Además, las 10 preguntas de punta a punta con el modelo | `uv run python src/medir_rag.py --con-modelo` |
+| **API** · Levantar la API HTTP para la web (ver [API](#api)) | `uv run uvicorn src.api:app --reload` |
+| **API** · Volver a indexar los PDF subidos después de una ingesta | `uv run python src/reindexar_subidos.py` |
 
 La primera ingesta descarga el modelo de embeddings de ChromaDB (all-MiniLM-L6-v2, ~80 MB) y lo
 guarda en caché. La base queda en `.chroma/`, que no se sube: se regenera con la ingesta.
@@ -273,6 +277,124 @@ Detalle completo en [resultados/medicion_rag.md](resultados/medicion_rag.md).
   disco persistente. En ese caso hacen falta alta disponibilidad, backups y aislamiento por cliente
   (namespaces) sin operar servidores. El costo es mandar los vectores y metadatos a un tercero: con
   datos reales, primero un acuerdo de tratamiento de datos y la anonimización.
+
+## API
+
+Una capa HTTP (FastAPI, `src/api.py`) encima del RAG, para que la consuma una web en Next.js. No
+cambia la lógica del motor, del RAG ni de los permisos: llama a `responder()` de `src/rag.py`.
+
+```bash
+uv sync
+cp .env.example .env                  # completá la clave del proveedor y API_KEY
+uv run uvicorn src.api:app --reload   # http://127.0.0.1:8000
+```
+
+### Configuración (`.env`)
+
+Todo se configura por `.env`, sin cambiar código entre el curso y el uso real:
+
+| Variable | Para qué | Por defecto |
+|---|---|---|
+| `PROVEEDOR` | groq, anthropic, openai o google | el de `config.toml` |
+| `API_KEY` | clave que el backend manda en `X-API-Key` | **obligatoria**: sin ella la API rechaza todo |
+| `CARPETA_DOCUMENTOS` | dónde se guardan los PDF subidos y sus `.pdf.json` | `datos/documentos` |
+| `CARPETA_CHROMA` | base vectorial que usa la API | `datos/chroma` |
+| `ORIGENES_CORS` | orígenes de navegador permitidos, separados por coma | ninguno |
+
+`datos/`, `*.pdf` y `*.pdf.json` están en `.gitignore`: los documentos reales y su base nunca
+llegan al repositorio. **Para el curso**, con `CARPETA_DOCUMENTOS=documentos` y
+`CARPETA_CHROMA=.chroma` la API usa los documentos de demo que ya ingirió `src/ingesta.py`.
+**Para uso real**, con los valores por defecto la base arranca vacía y se llena subiendo PDF.
+
+### Seguridad
+
+- Todas las rutas salvo `/salud` exigen el header `X-API-Key` igual a `API_KEY` (comparación en
+  tiempo constante). Sin el header o con otro valor: **401**. La clave se revisa en un middleware,
+  antes de leer el cuerpo, y también protege `/docs` y `/openapi.json`.
+- **El rol lo manda el backend de la web, nunca el navegador.** La API no se expone al público: la
+  llama el servidor de Next.js (route handler o server action) con la clave, después de saber
+  quién es el usuario. Si el navegador pudiera elegir el rol, cualquiera se haría pasar por broker.
+- Los permisos siguen aplicándose dentro de la consulta a ChromaDB (`filtro_permisos`). El texto de
+  cada cita se vuelve a leer con el mismo filtro.
+
+### Endpoints
+
+**`GET /salud`** (sin clave) → `{"ok": true, "proveedor": "groq", "modelo": "openai/gpt-oss-20b"}`
+
+**`POST /preguntar`**: `{"pregunta": "...", "rol": "broker" | "contadora", "id_operacion": "OP-001"}`
+(`id_operacion` es opcional, por defecto `OP-001`).
+
+```bash
+curl -X POST http://127.0.0.1:8000/preguntar -H "X-API-Key: $API_KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"pregunta": "¿Cuál es el valor de realización de la tasación TAS-2026-0412?", "rol": "contadora"}'
+```
+
+Devuelve `texto` (el resumen), `citas` (`documento`, `titulo`, `seccion`, `fragmento_id` y
+`fragmento`), `cifras`, `requiere_humano`, `tokens` (más `tokens_entrada` y `tokens_salida`),
+`costo_usd`, `latencia_ms`, `proveedor` y `modelo`. Si no hay evidencia, responde 200 con
+`requiere_humano: true`, sin citas y con el `motivo`.
+
+**`POST /documentos`** (solo broker): multipart con `archivo` (PDF, hasta 20 MB), `rol`, `titulo`,
+`operacion` (`OP-001` o `GENERAL`), `categoria` y `roles` (opcional, `broker,contadora`; **por
+defecto solo `broker`**, para que un olvido no exponga nada).
+
+```bash
+curl -X POST http://127.0.0.1:8000/documentos -H "X-API-Key: $API_KEY" \
+     -F rol=broker -F titulo="Acta de directorio" -F operacion=OP-001 \
+     -F categoria=societaria -F roles=broker,contadora -F archivo=@acta.pdf
+```
+
+Guarda el PDF en `CARPETA_DOCUMENTOS` como `pdf_<nombre>.pdf`, al lado un `pdf_<nombre>.pdf.json`
+con sus metadatos (`titulo`, `operacion`, `categoria`, `roles`, `fecha_subida`) y lo indexa con
+**una sección por página** ("Página 3"), con el mismo fragmentado y los mismos metadatos de permiso
+que los Markdown. Responde 201 con `{"documento", "fragmentos", "operacion", "roles"}`. Subir otra
+vez el mismo nombre reemplaza sus fragmentos. Un PDF sin texto extraíble (un escaneo) se rechaza.
+
+### Errores
+
+Siempre JSON: `{"ok": false, "etapa": "...", "errores": [{"campo": "...", "problema": "..."}]}`.
+Los mensajes de validación están en español para mostrarlos en la web.
+
+| Código | Etapa | Cuándo |
+|---|---|---|
+| 400 | `PEDIDO_INVALIDO` | el cuerpo no es JSON legible |
+| 401 | `AUTENTICACION` | falta `X-API-Key` o es incorrecta |
+| 403 | `PERMISO` | la contadora intenta subir un documento |
+| 413 / 415 | `VALIDACION_ENTRADA` | el PDF pesa más de 20 MB / no es un PDF |
+| 422 | `VALIDACION_ENTRADA` | pregunta corta o larga, rol u operación inválidos, roles que no existen |
+| 429 | `API_LIMITE` | el proveedor llegó a su límite de uso |
+| 502 | `API_ERROR` | otro error del proveedor |
+| 503 | `CONFIGURACION` | falta `API_KEY` o la clave del proveedor, o no hay documentos indexados |
+| 504 | `API_CONEXION` | sin conexión o el modelo tardó demasiado |
+| 200 | `SIN_EVIDENCIA` / `VALIDACION_SALIDA` | el motor respondió que lo revise una persona (`requiere_humano: true`) |
+
+### Re-ingesta: no perder los PDF subidos
+
+> **Atención:** `src/ingesta.py` rehace la colección desde cero **solo con los `.md`**. Si la
+> corrés sobre la misma base que usa la API, los fragmentos de los PDF subidos desaparecen de la
+> búsqueda. Los archivos no se pierden: siguen en `CARPETA_DOCUMENTOS` con su `.pdf.json`.
+
+Para volver a indexarlos, después de la ingesta:
+
+```bash
+uv run python src/reindexar_subidos.py                # re-agrega los PDF a CARPETA_CHROMA
+uv run python src/reindexar_subidos.py --con-ingesta  # primero los .md de CARPETA_DOCUMENTOS y después los PDF
+```
+
+`reindexar_subidos.py` usa las carpetas de `.env`; `ingesta.py`, las de `config.toml`. Un PDF sin
+su `.pdf.json` (o con uno inválido) se saltea: sin permisos conocidos, no se indexa. Si la API
+estaba corriendo durante la re-ingesta, vuelve a abrir la colección sola en la siguiente consulta.
+
+### Pruebas
+
+`tests/test_api.py` (32 pruebas, sin API key: modelo simulado y bases temporales): sin `X-API-Key`
+o con una incorrecta → 401, aunque el cuerpo sea inválido; sin `API_KEY` configurada → 503; la contadora no puede subir
+documentos → 403; en 7 consultas sensibles la contadora no recibe ningún fragmento restringido, ni
+en las citas ni en el prompt (el modelo simulado cita todo lo que recibe, y un control positivo
+comprueba que el broker sí lo recibe); pregunta corta → 422 con el mensaje en español y sin gastar
+tokens; 429 del proveedor; una sección por página, roles por defecto y roles inválidos; y que los
+PDF vuelven a la base después de una ingesta.
 
 ## Decisiones y trade-offs (Preentrega 2)
 
