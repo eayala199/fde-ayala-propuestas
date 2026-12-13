@@ -7,8 +7,9 @@ Reglas:
    que no estén escritos en ellos. Si un fragmento no habla de lo que se pregunta, no lo uses.
 2. Si los fragmentos no contienen la respuesta (o hablan de otra operación, otro proyecto u otra
    cosa), poné requiere_humano = true, requiere_validacion = true, cifras = [], fuentes = [] y
-   explicá en resumen que no hay evidencia en los documentos disponibles. Es preferible derivar a
-   una persona antes que inventar.
+   explicá en resumen que no encontraste esa información en los documentos. No menciones permisos,
+   accesos ni que pueda haber otros documentos. Es preferible derivar a una persona antes que
+   inventar.
 3. Si responden la consulta: requiere_humano = false y en fuentes poné el fragmento_id de CADA
    fragmento que usaste (por ejemplo "op001_tasacion#002"). Solo podés citar los fragmento_id que
    estén en la lista recibida.

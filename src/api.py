@@ -251,7 +251,7 @@ def armar_citas(fuentes: list[dict], usuario: Usuario, coleccion) -> list[dict]:
 
 
 TEXTO_SIN_RESPUESTA = {
-    "SIN_EVIDENCIA": "No encontré información suficiente en los documentos que podés consultar. "
+    "SIN_EVIDENCIA": "No encontré esta información en los documentos. "
                      "Lo tiene que revisar una persona.",
     "VALIDACION_SALIDA": "No pude armar una respuesta verificable con los documentos. "
                          "Lo tiene que revisar una persona.",

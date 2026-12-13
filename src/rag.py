@@ -39,7 +39,7 @@ def armar_prompt_rag() -> str:
 def evaluar_evidencia(fragmentos: list[dict]) -> str | None:
     """Python decide si vale la pena llamar al modelo. Devuelve el motivo si NO hay evidencia."""
     if not fragmentos:
-        return "no hay fragmentos que este usuario pueda ver para esta consulta"
+        return "ningún fragmento coincide con la consulta"
     similitudes = [f["similitud"] for f in fragmentos if f.get("similitud") is not None]
     mejor = max(similitudes, default=0.0)
     if mejor < RAG["umbral_similitud"]:

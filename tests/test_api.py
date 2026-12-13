@@ -209,6 +209,68 @@ def test_contadora_no_recibe_fragmentos_restringidos(con_modelo, monkeypatch, pr
             assert secreto not in modelo.prompts[0]
 
 
+# Palabras que delatarían que existen documentos que la contadora no puede ver.
+PALABRAS_QUE_DELATAN = ["permiso", "acceso", "restringid", "podés consultar", "pueda ver",
+                        "puede ver", "podés ver", "disponibles para"]
+
+
+class ModeloInvalido:
+    """Siempre devuelve algo que no cumple el esquema: fuerza VALIDACION_SALIDA."""
+
+    def __call__(self, sistema, mensajes, proveedor):
+        return "no es JSON", 10, 5
+
+
+def textos_visibles(datos: dict) -> str:
+    """Lo que la API le muestra al usuario fuera de las citas (texto, motivo, errores)."""
+    partes = [datos.get("texto", ""), datos.get("motivo", "")]
+    partes += [e.get("problema", "") for e in datos.get("errores", [])]
+    return " ".join(partes).lower()
+
+
+@pytest.mark.parametrize("escenario", ["sin_fragmentos", "baja_similitud", "salida_invalida"])
+@pytest.mark.parametrize("pregunta", CONSULTAS_SENSIBLES)
+def test_contadora_nunca_ve_menciones_a_permisos(coleccion, cliente, monkeypatch, escenario,
+                                                 pregunta):
+    """Sin evidencia o sin salida válida, la respuesta no insinúa que haya documentos ocultos."""
+    api.app.dependency_overrides[api.obtener_coleccion] = lambda: coleccion
+    if escenario == "salida_invalida":
+        monkeypatch.setitem(rag.RAG, "umbral_similitud", 0.0)
+        api.app.dependency_overrides[api.obtener_llamar] = lambda: ModeloInvalido()
+        etapa = "VALIDACION_SALIDA"
+    else:
+        api.app.dependency_overrides[api.obtener_llamar] = lambda: ModeloEco()
+        if escenario == "sin_fragmentos":
+            monkeypatch.setattr(rag, "buscar", lambda *a, **kw: [])
+        else:
+            monkeypatch.setitem(rag.RAG, "umbral_similitud", 1.01)
+        etapa = "SIN_EVIDENCIA"
+    r = preguntar(cliente, pregunta, rol="contadora")
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["etapa"] == etapa and datos["requiere_humano"] is True
+    visible = textos_visibles(datos)
+    assert visible.strip()
+    for palabra in PALABRAS_QUE_DELATAN:
+        assert palabra not in visible, f"'{palabra}' aparece en: {visible}"
+
+
+@pytest.mark.parametrize("pregunta", CONSULTAS_SENSIBLES)
+def test_contadora_respuesta_ok_sin_menciones_a_permisos(con_modelo, monkeypatch, pregunta):
+    monkeypatch.setitem(rag.RAG, "umbral_similitud", 0.0)
+    cliente, _ = con_modelo
+    visible = textos_visibles(preguntar(cliente, pregunta, rol="contadora").json())
+    for palabra in PALABRAS_QUE_DELATAN:
+        assert palabra not in visible
+
+
+def test_textos_fijos_sin_menciones_a_permisos():
+    textos = list(api.TEXTO_SIN_RESPUESTA.values()) + [rag.evaluar_evidencia([])]
+    for texto in textos:
+        for palabra in PALABRAS_QUE_DELATAN:
+            assert palabra not in texto.lower()
+
+
 def test_broker_si_recibe_la_estrategia(con_modelo):
     """Control positivo: la prueba anterior detectaría una fuga."""
     cliente, _ = con_modelo
