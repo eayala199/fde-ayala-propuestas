@@ -120,6 +120,7 @@ cp .env.example .env          # en Windows: copy .env.example .env
 | **PE3** · Respuesta con fuentes, sin evidencia y restringida | `uv run python src/rag.py` |
 | **PE3** · Medir top-k e híbrida contra vectorial (sin clave) | `uv run python src/medir_rag.py` |
 | **PE3** · Además, las 10 preguntas de punta a punta con el modelo | `uv run python src/medir_rag.py --con-modelo` |
+| **PE3** · Solo las 10 preguntas, con costo y respuestas, por versión de prompt | `uv run python src/medir_rag.py --solo-punta-a-punta` |
 | **API** · Levantar la API HTTP para la web (ver [API](#api)) | `uv run uvicorn src.api:app --reload` |
 | **API** · Volver a indexar los PDF subidos después de una ingesta | `uv run python src/reindexar_subidos.py` |
 
@@ -250,6 +251,25 @@ Detalle completo en [resultados/medicion_rag.md](resultados/medicion_rag.md).
 - **De punta a punta (Groq, `rag_v1`):** 10 de 10 correctas. Las 6 normales responden con la fuente
   correcta, las 2 sin respuesta devuelven `requiere_humano = true` y en las 2 restringidas la
   contadora no recibe nada del documento.
+- **`rag_v2` contra `rag_v1`** (Groq, `openai/gpt-oss-20b`, las mismas 10 preguntas; detalle en
+  [resultados/medicion_rag_e2e_rag_v2.md](resultados/medicion_rag_e2e_rag_v2.md)):
+
+  | Métrica | `rag_v1` (2026-12-03) | `rag_v2` (2026-12-13) |
+  |---|---|---|
+  | Aciertos | 10/10 | 10/10 |
+  | "No sé" correctos (2 sin respuesta + 2 restringidas) | 4/4 | 4/4 |
+  | Filtraciones a la contadora | 0 | 0 |
+  | Respuestas que mencionan permisos | sin medir | 0 |
+  | Tokens promedio (entrada / salida) | 3210 (2443 / 766) | 3234 (2459 / 775) |
+  | Costo promedio por pregunta (USD) | 0,000627 | 0,000633 |
+  | Latencia promedio (ms) | 12.367 | 8.603 |
+
+  Ninguna métrica empeora. `rag_v2` suma ~16 tokens de entrada por pregunta (la regla 2 es más
+  larga): +1 % de costo. La latencia del plan gratuito de Groq varía mucho entre corridas (de 1 a
+  35 s por pregunta), así que la baja no se le atribuye al prompt. El costo de `rag_v1` se calculó
+  con sus tokens y los precios de `config.toml` (esa corrida no guardaba el costo). Pendiente: en
+  P09 y P10 (restringidas, contadora) el modelo dice "en los fragmentos disponibles"; no nombra
+  permisos, pero "disponibles" y "fragmentos" son palabras que conviene revisar.
 - **Permisos:** 44 pruebas en `tests/test_rag.py`. Entre ellas, por cada rol: la contadora no recibe
   nada restringido en 7 consultas sensibles × 3 modos de búsqueda, ni en los resultados ni en el
   prompt (se captura el prompt completo); y el broker sí ve la estrategia, las conversaciones y la

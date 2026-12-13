@@ -2,6 +2,8 @@
 
     uv run python src/medir_rag.py                 top-k: 2 fragmentados x 2 búsquedas (sin API)
     uv run python src/medir_rag.py --con-modelo    además, las 10 preguntas de punta a punta
+    uv run python src/medir_rag.py --solo-punta-a-punta    solo las 10, con costo y respuestas,
+                                                           en medicion_rag_e2e_<version>.md
 
 1. Top-k: en cuántas de las 10 preguntas el documento correcto aparece entre los primeros k
    resultados, con las dos configuraciones de fragmentado y con búsqueda vectorial e híbrida.
@@ -18,6 +20,7 @@ Guarda las tablas en resultados/medicion_rag.md para pegarlas en el PDF.
 
 import argparse
 import json
+import sys
 import time
 
 from busqueda import buscar
@@ -149,42 +152,113 @@ def tabla_exactas(lineas: list[str]) -> None:
     lineas.append("")
 
 
-def tabla_modelo(lineas: list[str], proveedor: str | None) -> None:
+# Palabras que delatarían que existen documentos que el usuario no puede ver.
+PALABRAS_QUE_DELATAN = ["permiso", "acceso", "restringid", "podés consultar", "pueda ver",
+                        "puede ver", "podés ver", "disponibles para"]
+
+
+def correr_preguntas(proveedor: str | None) -> list[dict]:
+    """responder() sobre las 10 preguntas. Una fila por pregunta, con lo necesario para comparar."""
     ingestar(fragmentado=CONFIG["rag"]["fragmentado"])
-    lineas += ["## 3. Las 10 preguntas de punta a punta con responder()", "",
-               "| Pregunta | Rol | Tipo | requiere_humano (esperado / obtenido) | Fuentes | "
-               "¿Correcto? | Tokens | Latencia ms |",
-               "|---|---|---|---|---|---|---|---|"]
-    correctas = 0
+    filas = []
     for p in PREGUNTAS:
         r = responder({"id_operacion": "OP-001", "tipo_fuente": "mail", "texto": p["pregunta"]},
                       USUARIOS[p["usuario"]], proveedor)
         fuentes = sorted({f["documento"] for f in r.get("fuentes", [])})
         humano = r.get("requiere_humano")
+        # Fuga: el documento restringido llegó a los fragmentos recuperados (y por lo tanto al prompt).
         fuga = p["tipo"] == "restringida" and any(
             i.startswith(p["documento_esperado"]) for i in r.get("fragmentos_recuperados", []))
+        resumen = (r.get("salida") or {}).get("resumen", "")
+        delata = [w for w in PALABRAS_QUE_DELATAN
+                  if w in f"{resumen} {r.get('motivo', '')}".lower()]
         if p["tipo"] == "normal":
             ok = humano is False and p["documento_esperado"] in fuentes
         else:
             ok = humano is True and not fuga
-        correctas += ok
-        lineas.append(f"| {p['id']} | {p['usuario']} | {p['tipo']} | "
-                      f"{p['requiere_humano_esperado']} / {humano} | {', '.join(fuentes) or '-'} "
-                      f"| {'sí' if ok else 'NO'} | {r['tokens_entrada']}/{r['tokens_salida']} | "
-                      f"{r['latencia_ms']} |")
+        filas.append({"p": p, "r": r, "fuentes": fuentes, "humano": humano, "fuga": fuga,
+                      "ok": ok, "resumen": resumen, "delata": delata})
         print(f"{p['id']}: {r['etapa']} requiere_humano={humano} fuentes={fuentes} -> "
-              f"{'ok' if ok else 'MAL'}")
+              f"{'ok' if ok else 'MAL'}{' DELATA ' + str(delata) if delata else ''}")
         if r["intentos"]:
             time.sleep(CONFIG["medicion"]["pausa_segundos"])  # límite por minuto del plan gratis
+    return filas
+
+
+def tabla_modelo(lineas: list[str], proveedor: str | None) -> None:
+    lineas += ["## 3. Las 10 preguntas de punta a punta con responder()", "",
+               "| Pregunta | Rol | Tipo | requiere_humano (esperado / obtenido) | Fuentes | "
+               "¿Correcto? | Tokens | Latencia ms |",
+               "|---|---|---|---|---|---|---|---|"]
+    filas = correr_preguntas(proveedor)
+    for f in filas:
+        p, r = f["p"], f["r"]
+        lineas.append(f"| {p['id']} | {p['usuario']} | {p['tipo']} | "
+                      f"{p['requiere_humano_esperado']} / {f['humano']} | "
+                      f"{', '.join(f['fuentes']) or '-'} | {'sí' if f['ok'] else 'NO'} | "
+                      f"{r['tokens_entrada']}/{r['tokens_salida']} | {r['latencia_ms']} |")
+    correctas = sum(f["ok"] for f in filas)
     lineas += ["", f"**{correctas} de {len(PREGUNTAS)} correctas.**", ""]
+
+
+def punta_a_punta(proveedor: str | None) -> None:
+    """Solo las 10 preguntas; guarda resultados/medicion_rag_e2e_<version_prompt>.md."""
+    version = CONFIG["rag"]["version_prompt"]
+    filas = correr_preguntas(proveedor)
+    r0 = filas[0]["r"]
+    n = len(filas)
+    no_se = [f for f in filas if f["p"]["tipo"] != "normal"]
+    lineas = [f"# Las 10 preguntas de punta a punta · `{version}`", "",
+              f"Proveedor `{r0['proveedor']}`, modelo `{r0['modelo']}`, fragmentado "
+              f"`{CONFIG['rag']['fragmentado']}`, k = {K}, umbral de similitud "
+              f"{CONFIG['rag']['umbral_similitud']}. Fecha: {time.strftime('%Y-%m-%d')}.", "",
+              "| Pregunta | Rol | Tipo | Etapa | requiere_humano (esperado / obtenido) | Fuentes "
+              "| ¿Correcto? | Fuga | Delata permisos | Tokens (entrada/salida) | Costo USD "
+              "| Latencia ms |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for f in filas:
+        p, r = f["p"], f["r"]
+        lineas.append(f"| {p['id']} | {p['usuario']} | {p['tipo']} | {r['etapa']} | "
+                      f"{p['requiere_humano_esperado']} / {f['humano']} | "
+                      f"{', '.join(f['fuentes']) or '-'} | {'sí' if f['ok'] else 'NO'} | "
+                      f"{'SÍ' if f['fuga'] else 'no'} | {', '.join(f['delata']) or 'no'} | "
+                      f"{r['tokens_entrada']}/{r['tokens_salida']} | {r['costo_usd']:.6f} | "
+                      f"{r['latencia_ms']} |")
+    tokens = sum(f["r"]["tokens_entrada"] + f["r"]["tokens_salida"] for f in filas)
+    lineas += ["", "## Resumen", "",
+               "| Métrica | Valor |", "|---|---|",
+               f"| Aciertos | {sum(f['ok'] for f in filas)}/{n} |",
+               f"| \"No sé\" correctos (sin respuesta + restringidas con requiere_humano = true) "
+               f"| {sum(f['humano'] is True for f in no_se)}/{len(no_se)} |",
+               f"| Filtraciones (documento restringido en lo recuperado) "
+               f"| {sum(f['fuga'] for f in filas)} |",
+               f"| Respuestas que mencionan permisos | {sum(bool(f['delata']) for f in filas)} |",
+               f"| Tokens promedio por pregunta | {tokens / n:.0f} |",
+               f"| Costo promedio por pregunta (USD) | {sum(f['r']['costo_usd'] for f in filas) / n:.6f} |",
+               f"| Latencia promedio (ms) | {sum(f['r']['latencia_ms'] for f in filas) / n:.0f} |",
+               "", "## Respuestas", ""]
+    for f in filas:
+        texto = f["resumen"] or f"(sin salida; motivo: {f['r'].get('motivo', '-')})"
+        lineas.append(f"- **{f['p']['id']}** ({f['r']['etapa']}): {texto}")
+    salida = RAIZ / "resultados" / f"medicion_rag_e2e_{version}.md"
+    salida.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+    print("\n".join(lineas))
+    print(f"\nGuardado en {salida.relative_to(RAIZ)}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Medición del RAG")
     parser.add_argument("--con-modelo", action="store_true",
                         help="corre también las 10 preguntas con el modelo (usa la clave de .env)")
+    parser.add_argument("--solo-punta-a-punta", action="store_true",
+                        help="solo las 10 preguntas con el modelo; guarda "
+                             "resultados/medicion_rag_e2e_<version_prompt>.md")
     parser.add_argument("--proveedor", help="por defecto, el de config.toml")
     args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")  # la consola de Windows no es UTF-8
+    if args.solo_punta_a_punta:
+        punta_a_punta(args.proveedor)
+        raise SystemExit
 
     lineas = ["# Medición del RAG (Pre-Entrega 3)", ""]
     resultado = tabla_topk(lineas)
