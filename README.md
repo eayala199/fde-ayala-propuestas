@@ -63,7 +63,7 @@ fde-ayala-propuestas/
 ├── .env.example            nombres de las claves, sin valores
 ├── .gitignore              incluye .env
 ├── config.toml             proveedor activo, modelos, precios, reintentos y metas del KPI
-├── prompts/               prompts de sistema (sistema_v2 del motor, rag_v1 del RAG; v1 como historial)
+├── prompts/               prompts de sistema (sistema_v2 del motor, rag_v2 del RAG; las v1 como historial)
 ├── documentos/            los 9 documentos del caso (anonimizados) con sus metadatos y roles
 ├── evals/                 preguntas_pe3.json: las 10 preguntas de prueba (semilla de las evals de la PE6)
 ├── resultados/            tablas de medición (src/medir.py y src/medir_rag.py)
@@ -316,6 +316,13 @@ llegan al repositorio. **Para el curso**, con `CARPETA_DOCUMENTOS=documentos` y
   quién es el usuario. Si el navegador pudiera elegir el rol, cualquiera se haría pasar por broker.
 - Los permisos siguen aplicándose dentro de la consulta a ChromaDB (`filtro_permisos`). El texto de
   cada cita se vuelve a leer con el mismo filtro.
+- **Una respuesta sin evidencia no delata que existan documentos ocultos.** El texto de
+  `SIN_EVIDENCIA` es "No encontré esta información en los documentos" y el `motivo` sin fragmentos
+  es "ningún fragmento coincide con la consulta": nada de "los documentos que podés consultar".
+  Por la misma razón el prompt pasó a **`rag_v2`** (`prompts/rag_v2.txt`): la regla 2 ya no pide
+  decir que no hay evidencia "en los documentos disponibles", sino "en los documentos", y le
+  prohíbe al modelo mencionar permisos, accesos u otros documentos. `rag_v1.txt` queda sin cambios
+  para comparar; los resultados de punta a punta de arriba se midieron con `rag_v1`.
 
 ### Endpoints
 
@@ -388,11 +395,13 @@ estaba corriendo durante la re-ingesta, vuelve a abrir la colección sola en la 
 
 ### Pruebas
 
-`tests/test_api.py` (32 pruebas, sin API key: modelo simulado y bases temporales): sin `X-API-Key`
+`tests/test_api.py` (61 pruebas, sin API key: modelo simulado y bases temporales): sin `X-API-Key`
 o con una incorrecta → 401, aunque el cuerpo sea inválido; sin `API_KEY` configurada → 503; la contadora no puede subir
 documentos → 403; en 7 consultas sensibles la contadora no recibe ningún fragmento restringido, ni
 en las citas ni en el prompt (el modelo simulado cita todo lo que recibe, y un control positivo
-comprueba que el broker sí lo recibe); pregunta corta → 422 con el mensaje en español y sin gastar
+comprueba que el broker sí lo recibe); para la contadora, ni el texto, ni el motivo ni los
+errores mencionan permisos, accesos o restricciones (sin fragmentos, similitud baja, salida
+inválida y respuesta OK); pregunta corta → 422 con el mensaje en español y sin gastar
 tokens; 429 del proveedor; una sección por página, roles por defecto y roles inválidos; y que los
 PDF vuelven a la base después de una ingesta.
 
