@@ -94,3 +94,16 @@ precio_entrada = 0.30
 precio_salida = 2.50
 # https://ai.google.dev/gemini-api/docs/pricing
 # Ojo: en el plan gratuito Google puede usar tus prompts para mejorar sus productos.
+
+[agente]
+# Pre-Entrega 4: agente en LangGraph con servidor MCP y aprobación humana.
+max_pasos = 6                         # decisiones del modelo por consulta; al llegar, termina con aviso
+base_cliente = ".sistema_cliente/expediente.sqlite"    # sistema del cliente simulado (no se sube)
+checkpoints = ".estado_agente/checkpoints.sqlite"      # estado de las conversaciones (no se sube)
+prompt = "prompts/agente_v1.txt"
+version_prompt = "agente_v1"
+# Herramientas que SIEMPRE pausan el grafo para que una persona apruebe. Además, toda herramienta
+# del servidor que no se declare de solo lectura (readOnlyHint) también pide aprobación.
+requieren_aprobacion = ["actualizar_supuesto"]
+# Solo estos roles pueden pedir acciones de escritura (la contadora solo consulta).
+roles_escritura = ["broker"]

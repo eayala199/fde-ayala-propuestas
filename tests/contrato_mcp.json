@@ -1,0 +1,76 @@
+{
+  "actualizar_supuesto": {
+    "solo_lectura": false,
+    "obligatorios": [
+      "campo",
+      "id_operacion",
+      "motivo",
+      "origen",
+      "respaldo",
+      "responsable",
+      "valor_nuevo"
+    ],
+    "parametros": {
+      "campo": {
+        "type": "string",
+        "enum": [
+          "cantidad_lotes",
+          "superficie_total_m2",
+          "superficie_lote_m2",
+          "precio_venta_usd",
+          "valor_tasacion_usd",
+          "costo_infraestructura_usd",
+          "monto_financiamiento_usd",
+          "tasa_anual_pct",
+          "plazo_meses",
+          "tipo_cambio_ars_usd"
+        ]
+      },
+      "id_operacion": {
+        "type": "string",
+        "pattern": "^OP-\\d{3}$"
+      },
+      "motivo": {
+        "type": "string"
+      },
+      "origen": {
+        "type": "string"
+      },
+      "respaldo": {
+        "type": "string",
+        "enum": [
+          "documentado",
+          "declarado",
+          "estimado"
+        ]
+      },
+      "responsable": {
+        "type": "string"
+      },
+      "valor_nuevo": {
+        "type": "number",
+        "minimum": 0
+      }
+    }
+  },
+  "consultar_operacion": {
+    "solo_lectura": true,
+    "obligatorios": [
+      "id_operacion"
+    ],
+    "parametros": {
+      "id_operacion": {
+        "type": "string",
+        "pattern": "^OP-\\d{3}$"
+      },
+      "incluir_historial": {
+        "type": "boolean"
+      }
+    }
+  },
+  "listar_operaciones": {
+    "solo_lectura": true,
+    "obligatorios": [],
+    "parametros": {}
+  }
+}

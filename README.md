@@ -1,5 +1,8 @@
-# fde-ayala-propuestas · Asistente de propuestas (Preentregas 2 y 3)
+# fde-ayala-propuestas · Asistente de propuestas (Preentregas 2, 3 y 4)
 
+> **Preentrega 4:** agente en LangGraph con servidor MCP propio y aprobación humana. Ver
+> [Agente supervisado](#agente-supervisado-langgraph--mcp-preentrega-4).
+>
 > **Preentrega 3:** RAG con permisos y búsqueda híbrida. Ver
 > [RAG con permisos y búsqueda híbrida](#rag-con-permisos-y-búsqueda-híbrida-preentrega-3).
 
@@ -61,12 +64,12 @@ fde-ayala-propuestas/
 ├── requirements.txt        dependencias (exportadas con uv)
 ├── pyproject.toml / uv.lock
 ├── .env.example            nombres de las claves, sin valores
-├── .gitignore              incluye .env
+├── .gitignore              incluye .env, el expediente simulado y el estado del agente
 ├── config.toml             proveedor activo, modelos, precios, reintentos y metas del KPI
-├── prompts/               prompts de sistema (sistema_v2 del motor, rag_v3 del RAG; las versiones anteriores como historial)
+├── prompts/               prompts de sistema (sistema_v2 del motor, rag_v3 del RAG, agente_v1 del agente; las versiones anteriores como historial)
 ├── documentos/            los 9 documentos del caso (anonimizados) con sus metadatos y roles
 ├── evals/                 preguntas_pe3.json: las 10 preguntas de prueba (semilla de las evals de la PE6)
-├── resultados/            tablas de medición (src/medir.py y src/medir_rag.py)
+├── resultados/            tablas de medición, trazas del agente, salida del cliente MCP y el grafo en Mermaid
 ├── src/
 │   ├── contratos.py        Entrada, Cifra y Salida (Pydantic) con las reglas de negocio
 │   ├── motor.py            validar → llamar al modelo → validar → medir
@@ -81,8 +84,14 @@ fde-ayala-propuestas/
 │   ├── rag.py              responder(): Salida de la PE2 + fuentes + requiere_humano
 │   ├── medir_rag.py        top-k con 2 fragmentados, híbrida contra vectorial, 10 preguntas
 │   ├── api.py              API HTTP (FastAPI) para la web: /salud, /preguntar, /documentos
-│   └── reindexar_subidos.py indexa los PDF subidos (una sección por página) y los re-indexa
-└── tests/                 119 pruebas sin API key: test_motor.py (43), test_rag.py (44) y test_api.py (32)
+│   ├── reindexar_subidos.py indexa los PDF subidos (una sección por página) y los re-indexa
+│   ├── sistema_cliente.py  PE4: expediente simulado en SQLite (supuestos + historial de versiones)
+│   ├── servidor_mcp.py     PE4: servidor MCP con 2 herramientas de lectura y 1 de escritura
+│   ├── cliente_mcp.py      PE4: cliente MCP (lo usa el agente) y script que lista y llama herramientas
+│   ├── agente.py           PE4: el grafo de LangGraph (decidir, ejecutar, aprobar, responder) y su CLI
+│   └── demo_agente.py      PE4: las 5 conversaciones de ejemplo y la retomada, con su traza
+└── tests/                 193 pruebas sin API key: test_motor.py (43), test_rag.py (56), test_api.py (70), test_agente.py (21)
+                           y test_contrato_mcp.py (3, contra el servidor real por stdio; contrato fijado en contrato_mcp.json)
 ```
 
 ## Cómo correrlo desde un clon limpio
@@ -123,6 +132,12 @@ cp .env.example .env          # en Windows: copy .env.example .env
 | **PE3** · Solo las 10 preguntas, con costo y respuestas, por versión de prompt | `uv run python src/medir_rag.py --solo-punta-a-punta [--sufijo limpieza_ids]` |
 | **API** · Levantar la API HTTP para la web (ver [API](#api)) | `uv run uvicorn src.api:app --reload` |
 | **API** · Volver a indexar los PDF subidos después de una ingesta | `uv run python src/reindexar_subidos.py` |
+| **PE4** · Probar el servidor MCP: listar y llamar herramientas (sin clave) | `uv run python src/cliente_mcp.py` |
+| **PE4** · Hablar con el agente (pide aprobación en la consola) | `uv run python src/agente.py --usuario broker --thread t1 "..."` |
+| **PE4** · Retomar una pausa desde otro proceso | `uv run python src/agente.py --thread t1 --aprobar` (o `--rechazar --comentario "..."`) |
+| **PE4** · Las 5 conversaciones de ejemplo (genera `resultados/trazas_agente.md`) | `uv run python src/demo_agente.py` |
+| **PE4** · Exportar el grafo en Mermaid (sin clave) | `uv run python src/agente.py --mermaid` |
+| **PE4** · Volver el expediente simulado a los datos iniciales | `uv run python src/sistema_cliente.py --reiniciar` |
 
 La primera ingesta descarga el modelo de embeddings de ChromaDB (all-MiniLM-L6-v2, ~80 MB) y lo
 guarda en caché. La base queda en `.chroma/`, que no se sube: se regenera con la ingesta.
@@ -313,6 +328,107 @@ Detalle completo en [resultados/medicion_rag.md](resultados/medicion_rag.md).
   disco persistente. En ese caso hacen falta alta disponibilidad, backups y aislamiento por cliente
   (namespaces) sin operar servidores. El costo es mandar los vectores y metadatos a un tercero: con
   datos reales, primero un acuerdo de tratamiento de datos y la anonimización.
+
+## Agente supervisado: LangGraph + MCP (Preentrega 4)
+
+Hasta la PE3 el sistema respondía. Ahora también **actúa sobre el expediente**, pero una persona
+aprueba cada cambio. Es la Historia 1 de la PE1: cuando cambia un supuesto de una operación, el
+expediente registra una versión nueva (valor anterior, nuevo, motivo, origen y responsable, como
+pide el Manual Maestro) y la operación vuelve a "borrador".
+
+### Piezas
+
+| Pieza | Archivo | Qué hace |
+|---|---|---|
+| Sistema del cliente (simulado) | `src/sistema_cliente.py` | SQLite con las operaciones, sus supuestos vigentes y el historial de versiones. Datos ficticios coherentes con los documentos de la PE3. Se reemplaza por el sistema legacy en la PE5. |
+| Servidor MCP | `src/servidor_mcp.py` | `MCPServer` (SDK `mcp` 2.x) por stdio. **Lectura**: `listar_operaciones()`, `consultar_operacion(id_operacion, incluir_historial)`. **Escritura**: `actualizar_supuesto(id_operacion, campo, valor_nuevo, respaldo, motivo, origen, responsable)`. Parámetros tipados con los Enum de `contratos.py` (`CampoCifra`, `Respaldo`) y el patrón `OP-\d{3}`; anotaciones `readOnlyHint`/`destructiveHint`. Es el contrato que no cambia en la PE5: `tests/test_contrato_mcp.py` lo levanta por stdio y lo compara con `tests/contrato_mcp.json`. Los parámetros inválidos vuelven en una oración en español ("'id_operacion' tiene que tener la forma OP-001 (recibí '001')"), no con el texto crudo de Pydantic. |
+| Cliente MCP | `src/cliente_mcp.py` | `ConexionMCP` lanza el servidor como subproceso, lista sus herramientas (resuelve los `$ref` para que el modelo vea los valores de cada Enum) y las llama. Como script, es la prueba del servidor ([salida](resultados/cliente_mcp.txt)). |
+| Agente | `src/agente.py` | El grafo de LangGraph, con `SqliteSaver` como checkpointer. Herramientas: `buscar_documentos` (el RAG de la PE3, con los permisos del usuario) + las del servidor MCP. |
+
+### El grafo
+
+```mermaid
+graph TD;
+	__start__([__start__]) --> decidir;
+	decidir -.-> ejecutar_herramienta;
+	decidir -.-> pedir_aprobacion;
+	decidir -.-> responder;
+	decidir -.-> decidir;
+	ejecutar_herramienta --> decidir;
+	pedir_aprobacion -.-> ejecutar_herramienta;
+	pedir_aprobacion -.-> responder;
+	responder --> __end__([__end__]);
+```
+
+Exportado con `uv run python src/agente.py --mermaid` ([resultados/grafo_agente.mmd](resultados/grafo_agente.mmd)).
+La arista `decidir → decidir` es para cuando Python descarta la decisión sin ejecutarla (parámetros
+inválidos o una lectura repetida): el modelo vuelve a decidir y eso cuenta como paso.
+
+- **Estado**: `messages` (toda la conversación, entre turnos), `usuario`, `pasos`, `max_pasos`,
+  `pendiente_aprobacion`, la última `decision`, `ejecutadas`, `fin`, tokens y `traza`.
+- **decidir**: el modelo elige **una** acción por paso y devuelve un JSON validado con Pydantic
+  (`Decision`), con un reintento si no valida (el mismo `llamar_y_validar` de la PE2). Si eligió una
+  herramienta que no le corresponde al rol, la decisión no valida.
+- **ejecutar_herramienta**: llama a `buscar_documentos` o al servidor MCP. Un error de la
+  herramienta vuelve al modelo como resultado (para que se corrija), no corta el grafo.
+- **pedir_aprobacion**: `interrupt()` con la herramienta, los parámetros y una descripción en una
+  oración. Se retoma con `Command(resume={"aprobada": ..., "aprobador": ..., "comentario": ...})`.
+- **responder**: si el modelo respondió, su texto (y Python agrega el registro de lo que se modificó);
+  si se llegó al límite, se rechazó la acción o hubo un error, el texto es fijo y lo arma Python.
+
+### Controles (los aplica Python, no el prompt)
+
+1. **Límite de pasos**: `max_pasos` en `[agente]` de `config.toml` (6) o `--max-pasos`. Al llegar, no
+   se llama más al modelo y la respuesta dice qué alcanzó a hacer y que no da una respuesta a medias.
+2. **Aprobación**: piden aprobación las herramientas de `requieren_aprobacion` **y** toda herramienta
+   que el servidor no declare de solo lectura (si mañana el servidor suma una de escritura, se pide
+   aprobación por defecto). `ejecutar_herramienta` vuelve a chequear que haya una aprobación
+   registrada para **esa** acción con **esos** parámetros.
+3. **Rol**: solo `roles_escritura` (el broker) puede escribir. A la contadora ni se le ofrecen las
+   herramientas de escritura ni sus reglas en el prompt.
+4. **`responsable`** lo completa el sistema con el usuario de la conversación, nunca el modelo.
+5. **Parámetros inválidos no llegan a la persona**: se validan contra el esquema del servidor antes
+   del `interrupt`; el servidor los vuelve a validar al ejecutar.
+6. **Lecturas repetidas**: la misma lectura con los mismos parámetros no se ejecuta dos veces en una
+   consulta.
+7. **Llamadas nativas de Groq**: `gpt-oss-20b` a veces emite una llamada a herramienta nativa en vez
+   del JSON pedido y Groq responde 400 `tool_use_failed`. `llamar_robusto()` toma la intención de
+   `failed_generation` y la convierte en una `Decision` (queda marcado en la traza). Groq no informa
+   los tokens de esa llamada fallida: el costo de esos pasos queda subestimado.
+
+### Las 5 conversaciones (Groq, `openai/gpt-oss-20b`)
+
+Traza completa en [resultados/trazas_agente.md](resultados/trazas_agente.md).
+
+| # | Tipo | Usuario | Herramientas | Fin | Pasos | Costo USD |
+|---|---|---|---|---|---|---|
+| 1 | Solo consulta: lotes del expediente contra el plano | broker | consultar_operacion, buscar_documentos | respuesta (168 cargados, 160 comercializables) | 3/6 | 0,000864 |
+| 2 | Solo consulta: tasa de la línea LP-DES-48 y del expediente | contadora | buscar_documentos ×2, consultar_operacion | respuesta | 4/6 | 0,001173 |
+| 3 | Acción **aprobada**, en 3 procesos con el mismo `thread_id` | broker | actualizar_supuesto (168 → 160 lotes, versión 4) | respuesta + seguimiento con memoria | 1 + 2 + 1 | 0,001748 |
+| 4 | Acción **rechazada** (tasa del 18 % de un audio) | broker | ninguna: se pausó y la persona rechazó | rechazada, expediente sin cambios | 1/6 | 0,000564 |
+| 5 | Llega al límite (comparar todo el expediente) | broker | consultar_operacion, buscar_documentos | límite | 2/2 | 0,000620 |
+
+### Decisiones y trade-offs (Preentrega 4)
+
+- **Agente y no flujo fijo**: las consultas del broker no siguen un camino único. "¿Cuántos lotes
+  hay?" necesita el expediente **y** el plano; "¿qué tasa ofrece el banco?" solo documentos; "cargá
+  160 lotes" necesita escribir. Un flujo fijo haría siempre todos los pasos (más costo) o se
+  quedaría corto. El agente elige, pero dentro de rieles: herramientas tipadas, límite de pasos y
+  la escritura siempre con una persona.
+- **Qué exige aprobación**: solo `actualizar_supuesto`, porque cambia el expediente del que salen
+  las propuestas que van a bancos e inversores (riesgo 1 de la PE1: una cifra mal cargada se
+  propaga). Las lecturas no cambian nada y no la piden: pedir aprobación para todo entrena a la
+  persona a aprobar sin leer.
+- **Límite de 6 pasos**: la consulta más larga de las pruebas usa 4 (dos búsquedas, el expediente y
+  la respuesta); una con escritura, 2 o 3. 6 deja margen para un error y su corrección, y corta
+  antes de que un bucle gaste más de ~USD 0,003 o pase la meta de 60 s de la PE1 (cada paso tarda
+  de 1 a 10 s en el plan gratuito de Groq).
+- **Decisión en JSON y no tool calling nativo**: así funciona igual con los 4 proveedores del motor
+  (`llamar_modelo`) y se valida con Pydantic como en la PE2 y la PE3. El costo es que el modelo a
+  veces "se escapa" al formato nativo (control 7).
+- **Una sesión MCP por llamada**: cada llamada abre el servidor como subproceso (~1 s). Es más lento
+  que una sesión abierta, pero un grafo pausado horas esperando una aprobación no deja procesos
+  colgados.
 
 ## API
 

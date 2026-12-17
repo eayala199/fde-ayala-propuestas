@@ -85,9 +85,11 @@ UNIDADES_POR_CAMPO: dict[CampoCifra, set[Unidad]] = {
     CampoCifra.tipo_cambio_ars_usd: {Unidad.ARS_por_USD},
 }
 
-# La unidad en la que el expediente guarda cada campo (datos_vigentes).
+# La unidad en la que el expediente guarda cada campo (datos_vigentes). Los montos se guardan en
+# USD; el resto, en su única unidad. Ojo: tipo_cambio_ars_usd también termina en "_usd" pero no es
+# un monto (antes salía como USD y su contradicción con el expediente nunca se detectaba).
 UNIDAD_EXPEDIENTE: dict[CampoCifra, Unidad] = {
-    campo: (Unidad.USD if campo.value.endswith("_usd") else next(iter(unidades)))
+    campo: (Unidad.USD if Unidad.USD in unidades else next(iter(unidades)))
     for campo, unidades in UNIDADES_POR_CAMPO.items()
 }
 

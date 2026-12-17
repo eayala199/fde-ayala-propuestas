@@ -20,3 +20,7 @@ datos/
 
 # Logs internos (logs/rag.log guarda textos del modelo que no se muestran al usuario)
 logs/
+
+# Pre-Entrega 4: sistema del cliente simulado y estado de las conversaciones del agente
+.sistema_cliente/
+.estado_agente/

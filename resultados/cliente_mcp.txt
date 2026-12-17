@@ -1,0 +1,39 @@
+== 3 herramientas del servidor servidor_mcp.py ==
+
+- listar_operaciones  [lectura]
+  Lista las operaciones (expedientes) del broker: código, nombre, descripción, estado ("borrador" o "enviable") y número de versión. Usala cuando no sepas el código de la operación o te pregunten qué operaciones hay.
+
+- consultar_operacion  [lectura]
+  Devuelve el expediente de UNA operación: estado, versión y los supuestos VIGENTES que usa la propuesta (cantidad de lotes, superficies, precio de venta, tasación, costo de infraestructura, monto, tasa y plazo del financiamiento, tipo de cambio), cada uno con su unidad, respaldo (documentado, declarado o estimado) y fuente. Usala para saber qué cifra está cargada hoy, antes de proponer un cambio, o para comparar el expediente con un documento. No sirve para leer documentos: para eso está buscar_documentos.
+    · id_operacion (string, obligatorio): Código del expediente, por ejemplo OP-001
+    · incluir_historial (boolean): true para sumar las últimas 10 versiones (qué cambió, valor anterior, motivo y responsable)
+
+- actualizar_supuesto  [ESCRITURA (pide aprobación)]
+  MODIFICA el expediente: cambia UN supuesto de una operación y registra una versión nueva con el valor anterior, el nuevo, el motivo, el origen y el responsable. La operación vuelve a "borrador" y la propuesta necesita otra aprobación antes de enviarse. Usala solo cuando el usuario pide cargar o corregir una cifra del expediente; nunca para consultar. Requiere la aprobación de una persona antes de ejecutarse.
+    · id_operacion (string, obligatorio): Código del expediente, por ejemplo OP-001
+    · campo (enum: cantidad_lotes | superficie_total_m2 | superficie_lote_m2 | precio_venta_usd | valor_tasacion_usd | costo_infraestructura_usd | monto_financiamiento_usd | tasa_anual_pct | plazo_meses | tipo_cambio_ars_usd, obligatorio): Qué supuesto cambia
+    · valor_nuevo (number, obligatorio): El valor nuevo en la unidad del expediente: los montos *_usd en USD, superficies en m2, tasa en porcentaje (14 = 14 %), plazo en meses
+    · respaldo (enum: documentado | declarado | estimado, obligatorio): documentado (tasación, plano, presupuesto, contrato), declarado (lo afirma una persona por mensaje, mail o reunión) o estimado (aproximado o dudoso)
+    · motivo (string, obligatorio): Por qué cambia, en una oración
+    · origen (string, obligatorio): De dónde sale el dato: documento, mensaje o reunión, con su fecha si la tiene
+    · responsable (string, obligatorio): Usuario que pide el cambio. Lo completa el sistema con el usuario de la conversación
+
+== Llamada: consultar_operacion({"id_operacion": "OP-001"}) ==
+ok=True  {"id_operacion": "OP-001", "nombre": "Proyecto A", "descripcion": "Loteo de la segunda etapa en el Gran San Miguel de Tucumán", "estado": "borrador", "version": 4}
+    cantidad_lotes                       160 lotes        declarado    WhatsApp mensaje del desarrollador, 02/10/2026
+    superficie_total_m2               78,316 m2           documentado  Tasación TAS-2026-0412
+    superficie_lote_m2                   300 m2           documentado  Plano PL-A-02 revisión 3
+    precio_venta_usd                  12,000 USD          declarado    Precio de lista por lote del desarrollador
+    valor_tasacion_usd               939,793 USD          documentado  Tasación TAS-2026-0412, valor de mercado
+    costo_infraestructura_usd        939,792 USD          estimado     Excel de proyecciones v2: USD 12/m2 estimado por el desarrollador, sin presupuesto
+    monto_financiamiento_usd         400,000 USD          estimado     Audio del desarrollador del 10/10/2026
+    tasa_anual_pct                        14 pct          estimado     Audio del desarrollador del 10/10/2026
+    plazo_meses                           36 meses        estimado     Audio del desarrollador del 10/10/2026
+    tipo_cambio_ars_usd                1,580 ARS_por_USD  documentado  Presupuesto PRES-INF-0923
+
+== Llamada: consultar_operacion({"id_operacion": "OP-009"}) ==
+ok=False  Error executing tool consultar_operacion: La operación OP-009 no existe. Existen: OP-001, OP-002
+
+== Llamada: consultar_operacion({"id_operacion": "001"}) ==
+ok=False  Parámetros inválidos para consultar_operacion: 'id_operacion' tiene que tener la forma OP-001 (recibí '001').
+

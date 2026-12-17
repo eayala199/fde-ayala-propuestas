@@ -1,7 +1,7 @@
 [project]
 name = "fde-ayala-propuestas"
-version = "0.3.0"
-description = "Asistente de propuestas de un broker inmobiliario: motor LLM validado (PE2) y RAG con permisos y búsqueda híbrida (PE3), curso Forward Deployed Engineer"
+version = "0.4.0"
+description = "Asistente de propuestas de un broker inmobiliario: motor LLM validado (PE2), RAG con permisos y búsqueda híbrida (PE3) y agente LangGraph + MCP con aprobación humana (PE4), curso Forward Deployed Engineer"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -10,6 +10,9 @@ dependencies = [
     "fastapi>=0.168.0",
     "google-genai>=3.6.1",
     "groq>=1.7.0",
+    "langgraph>=1.3.4",
+    "langgraph-checkpoint-sqlite>=3.2.0",
+    "mcp>=2.3.0",
     "openai>=3.58.0",
     "pydantic>=2.14.4",
     "pypdf>=7.3.1",
